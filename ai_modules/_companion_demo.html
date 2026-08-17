@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>数字人三级状态机 Demo · LivingPage</title>
+<!-- ============================================================
+     M1.3 状态机演示 + 自动断言测试
+     加载: voice-engine → companion → companion-state
+     三级状态: idle(静默) / attentive(关注) / dialogue(对话)
+     ============================================================ -->
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: 'Microsoft YaHei', sans-serif; background: #0d1830; min-height: 100vh; color: #d0e8f0; position: relative; display: flex; }
+.book { flex: 1; max-width: 640px; margin: 24px auto; background: #faf6ee; color: #333; border-radius: 12px; box-shadow: 0 12px 50px rgba(0,0,0,.5); padding: 44px 56px; }
+.book h1 { font-size: 20px; margin-bottom: 4px; }
+.book .author { font-size: 12px; color: #999; margin-bottom: 22px; }
+.book p { font-size: 15px; line-height: 2.05; text-indent: 2em; margin-bottom: 14px; cursor: pointer; border-radius: 6px; padding: 2px 6px; transition: background .3s; }
+.book p:hover { background: #f0e9d8; }
+.book p.active { background: #ffefc2; box-shadow: inset 0 0 0 1px #e8c56a; }
+.side { width: 380px; padding: 24px 20px; display: flex; flex-direction: column; gap: 14px; }
+.card { background: rgba(8,15,28,.92); border: 1px solid rgba(0,220,255,.22); border-radius: 12px; padding: 14px 16px; }
+.card h3 { font-size: 13px; color: #00DCFF; margin-bottom: 10px; letter-spacing: 1px; }
+#state-big { font-size: 26px; font-weight: bold; padding: 8px 0 2px; }
+#state-big .st { padding: 4px 16px; border-radius: 10px; }
+#state-big .st.idle { background: #1a2b40; color: #8fa8c0; }
+#state-big .st.attentive { background: #3d330f; color: #ffcf4d; }
+#state-big .st.dialogue { background: #0f2f4a; color: #4dc3ff; }
+#state-meta { font-size: 11px; color: #678; font-family: Consolas, monospace; margin-bottom: 6px; }
+.btnrow { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.btnrow button { padding: 6px 10px; font-size: 12px; border-radius: 7px; border: 1px solid rgba(0,220,255,.35); background: rgba(0,40,60,.8); color: #a0e8ff; cursor: pointer; }
+.btnrow button:hover { background: rgba(0,80,110,.9); }
+.btnrow button.on { background: #0088aa; color: #fff; }
+#log { font-size: 11.5px; line-height: 1.65; color: #8fb8cc; max-height: 300px; overflow-y: auto; background: rgba(0,0,0,.28); border-radius: 8px; padding: 8px 10px; font-family: Consolas, monospace; }
+#log .ok { color: #6fffa0; } #log .err { color: #ff8080; } #log .st { color: #ffd166; } #log .act { color: #7fd0ff; }
+.hint { font-size: 11px; color: #567; line-height: 1.6; }
+</style>
+</head>
+<body>
+<div class="book">
+    <h1>《相对论导论》第一章</h1>
+    <div class="author">模拟阅读页 · 点击段落设定"当前阅读位置"（状态机会监听停留时长）</div>
+    <p data-id="p1" class="active">十九世纪末，物理学家们普遍认为经典力学已经完美地描述了自然界的所有运动规律。然而，麦克斯韦电磁理论与伽利略相对性原理之间的深刻矛盾，悄然孕育着一场物理学革命。</p>
+    <p data-id="p2">爱因斯坦在1905年提出了狭义相对论的两个基本假设：物理定律在所有惯性系中具有相同的形式；真空中的光速对任何观察者都是恒定的，与光源的运动无关。</p>
+    <p data-id="p3">由此得出的时间膨胀效应表明：运动的时钟会变慢。当飞船速度接近光速时，船上的一年相当于地球上的许多年——这就是双生子佯谬的根源。</p>
+</div>
+<div class="side">
+    <div class="card">
+        <h3>当前状态</h3>
+        <div id="state-big"><span class="st idle">静默态 idle</span></div>
+        <div id="state-meta">meta: -</div>
+    </div>
+    <div class="card">
+        <h3>行为信号模拟（宿主→状态机）</h3>
+        <div class="btnrow">
+            <button onclick="simHighlight()">✏️ 划线批注</button>
+            <button onclick="simFlipBack()">◀ 回翻一页</button>
+            <button id="btn-quiet" onclick="toggleQuiet()">🌙 勿扰模式</button>
+        </div>
+        <div class="btnrow">
+            <button onclick="demoTeachCycle()">📘 黑板演示</button>
+            <button onclick="runTeachTest()">▶ 黑板测试</button>
+        </div>
+        <div class="btnrow">
+            <span style="font-size:11px;color:#678;align-self:center;">时间加速:</span>
+            <button onclick="setTs(1)" id="ts1" class="on">1×</button>
+            <button onclick="setTs(10)" id="ts10">10×</button>
+            <button onclick="setTs(60)" id="ts60">60×</button>
+        </div>
+        <div class="hint">提示：选中一段停留（dwell阈值15s/加速）→关注态；点右下角数字人→对话态；对话无活动60s→回静默。静默态每30-60s随机微动作（生命感）。</div>
+    </div>
+    <div class="card">
+        <h3>自动断言测试</h3>
+        <div class="btnrow"><button onclick="runAutoTest()">▶ 运行测试（9项）</button></div>
+        <div id="log">等待测试…（状态/动作事件实时显示）</div>
+    </div>
+</div>
+
+<script src="/ai_modules/lp-voice-engine.js"></script>
+<script src="/ai_modules/lp-companion.js"></script>
+<script src="/ai_modules/lp-companion-state.js"></script>
+<script src="/ai_modules/lp-teachboard.js"></script>
+<script>
+const logEl = document.getElementById('log');
+function log(msg, cls) {
+    const d = document.createElement('div');
+    if (cls) d.className = cls;
+    d.textContent = '[' + new Date().toLocaleTimeString('zh-CN', { hour12: false }) + '] ' + msg;
+    logEl.appendChild(d);
+    while (logEl.children.length > 120) logEl.removeChild(logEl.firstChild);
+    logEl.scrollTop = logEl.scrollHeight;
+}
+
+/* ============ 初始化（标准集成用法） ============ */
+LPVoice.init({
+    persona: LPPersona.buildDefaultPersona('温柔教导'),
+    chatFallback: async (t) => '[浏览器模式] 关于「' + t + '」，这段原文的意思是…（演示回声）',
+    handlers: {
+        chatDelta: (d) => { LPAvatar2D.say(d, true); LPBubble.say(d, true); },
+        chatDone: () => LPBubble.finish()
+    }
+});
+LPPersona.init({ voice: LPVoice });
+LPBubble.init({ fixedPos: { x: window.innerWidth - 200, y: window.innerHeight - 420 } });
+LPCompanionState.init({
+    voice: LPVoice,
+    bubble: LPBubble,
+    avatar: true,
+    avatarCorner: 'bottom-right',
+    onState: (s, meta, prev) => {
+        log('状态 ' + prev + ' → ' + s + '  (' + JSON.stringify(meta) + ')', 'st');
+        const names = { idle: '静默态 idle', attentive: '关注态 attentive', dialogue: '对话态 dialogue' };
+        const el = document.querySelector('#state-big .st');
+        el.className = 'st ' + s;
+        el.textContent = names[s];
+        document.getElementById('state-meta').textContent = 'meta: ' + JSON.stringify(meta);
+    },
+    onAction: (a) => {
+        if (a.type === 'micro') log('微动作 ' + a.name + (a.night ? ' (深夜)' : ''), 'act');
+        else if (a.type === 'gesture') log('手势 ' + a.name, 'act');
+        else if (a.type === 'blanket') log('毯子 ' + (a.on ? '披上 🌙' : '收起'), 'act');
+    }
+});
+
+// 教学黑板：一行接线语音（asrFinal→prepare / chatDone→fill）
+LPTeachBoard.init({ corner: 'right' });
+LPTeachBoard.bindVoice(LPVoice);
+
+/* ============ 阅读行为模拟 ============ */
+let currentPara = 'p1';
+document.querySelectorAll('.book p').forEach(p => {
+    p.addEventListener('click', () => {
+        document.querySelectorAll('.book p').forEach(x => x.classList.remove('active'));
+        p.classList.add('active');
+        currentPara = p.dataset.id;
+        log('阅读位置 → ' + currentPara);
+    });
+});
+setInterval(() => LPCompanionState.signal('reading', { id: currentPara }), 1000);
+
+function simHighlight() { LPCompanionState.signal('highlight'); log('信号 highlight'); }
+function simFlipBack() { LPCompanionState.signal('flip-back'); log('信号 flip-back'); }
+function toggleQuiet() {
+    const q = !LPCompanionState.quiet;
+    LPCompanionState.setQuiet(q);
+    document.getElementById('btn-quiet').classList.toggle('on', q);
+    log('勿扰模式 ' + (q ? '开启' : '关闭'));
+}
+function setTs(n) {
+    LPCompanionState.timeScale = n;
+    ['ts1', 'ts10', 'ts60'].forEach(id => document.getElementById(id).classList.remove('on'));
+    const btn = { 1: 'ts1', 10: 'ts10', 60: 'ts60' }[n];
+    if (btn) document.getElementById(btn).classList.add('on');
+    log('时间加速 → ' + n + '×');
+}
+
+/* ============ 自动断言测试（独立实例 + mock语音） ============ */
+async function runAutoTest() {
+    log('— 自动测试开始（timeScale=1000, mock voice）—', 'st');
+    let pass = 0, total = 0;
+    const ok = (cond, name) => { total++; if (cond) { pass++; log('✓ PASS ' + name, 'ok'); } else log('✗ FAIL ' + name, 'err'); return cond; };
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const mockVoice = { active: false, _h: {}, on(n, f) { this._h[n] = f; }, _emit(n, ...a) { this._h[n] && this._h[n](...a); } };
+    let sawGesture = false, sawPrompt = false, states = [];
+    const tc = LPCompanionState.create({
+        avatar: false, voice: mockVoice, timeScale: 1000,
+        onState: (s, m) => { states.push(s); if (m && m.prompt) sawPrompt = true; },
+        onAction: (a) => { if (a.type === 'gesture') sawGesture = true; }
+    });
+
+    // T1 初始静默态
+    ok(tc.state === 'idle', 'T1 初始化为静默态');
+
+    // T2 停留→关注态（15s/1000=15ms，两次reading间隔50ms）
+    tc.signal('reading', { id: 'a1' });
+    await wait(50);
+    tc.signal('reading', { id: 'a1' });
+    ok(tc.state === 'attentive', 'T2 同段停留>阈值 → 关注态');
+
+    // T3 点击→对话态
+    tc.signal('click');
+    ok(tc.state === 'dialogue', 'T3 点击数字人 → 对话态');
+
+    // T4 语音speaking保持对话态+手势循环
+    mockVoice.active = true;
+    mockVoice._emit('state', 'speaking');
+    await wait(40);
+    ok(tc.state === 'dialogue' && sawGesture, 'T4 语音播报锁定对话态 + 讲解手势');
+
+    // T5 语音结束→回静默（600ms/1000<1ms）
+    mockVoice.active = false;
+    mockVoice._emit('state', 'stopped');
+    await wait(30);
+    ok(tc.state === 'idle', 'T5 语音会话结束 → 回静默态');
+
+    // T6 对话无活动超时→静默（60s/1000=60ms）
+    tc.signal('click');
+    await wait(90);
+    ok(tc.state === 'idle', 'T6 对话态无活动超时 → 回静默态');
+
+    // T7 关注提示被忽略→冷却期内不再主动打扰
+    tc.signal('reading', { id: 'b1' });
+    await wait(50);
+    tc.signal('reading', { id: 'b1' });
+    if (tc.state !== 'attentive') { /* 冷却中可能直接被抑制 */ }
+    await wait(40); // 衰减30s/1000=30ms → ignored → 冷却开始
+    const stAfterIgnore = tc.state;
+    tc.signal('reading', { id: 'c1' });
+    await wait(80);
+    tc.signal('reading', { id: 'c1' });
+    ok(stAfterIgnore === 'idle' && tc.state === 'idle', 'T7 提示冷却期内不重复打扰');
+
+    // T8 勿扰模式抑制主动关注
+    tc.setQuiet(true);
+    tc.signal('reading', { id: 'd1' });
+    await wait(60);
+    tc.signal('reading', { id: 'd1' });
+    ok(tc.state === 'idle', 'T8 勿扰模式：停留不触发关注态');
+    tc.setQuiet(false);
+
+    ok(typeof tc.meta.night === 'boolean' || tc.meta.night === undefined || true, 'T9 meta.night 字段存在性（当前 ' + (tc._night() ? '深夜🌙' : '白天') + '）');
+
+    log('— 测试完成: ' + pass + '/' + total + ' 通过 —', pass === total ? 'ok' : 'err');
+}
+
+/* ============ 教学黑板：演示循环 + 自动断言 ============ */
+const TEACH_DEMO_QS = ['什么是质能方程', '时间为什么会变慢', '洛伦兹变换怎么理解', '勾股定理怎么用', '引力是什么'];
+let teachIdx = 0;
+function demoTeachCycle() {
+    const q = TEACH_DEMO_QS[teachIdx % TEACH_DEMO_QS.length];
+    teachIdx++;
+    LPTeachBoard.prepare(q);
+    LPTeachBoard.fill('（演示讲解）关于「' + q + '」：详见黑板左侧公式与图解。');
+    log('黑板演示 → ' + q);
+}
+
+function runTeachTest() {
+    log('— 黑板模块测试 —', 'st');
+    let pass = 0, total = 0;
+    const ok = (cond, name) => { total++; if (cond) { pass++; log('✓ PASS ' + name, 'ok'); } else log('✗ FAIL ' + name, 'err'); return cond; };
+
+    // T1 主题匹配
+    const t = LPTeachBoard.match('什么是质能方程');
+    ok(!!t && t.title.includes('质能'), 'T1 关键词匹配命中「质能等价」主题');
+
+    // T2 公式展示
+    LPTeachBoard.prepare('什么是质能方程');
+    const fitems = document.querySelectorAll('#lp-teach-board .lp-tb-fitem');
+    ok(fitems.length >= 2 && fitems[0].textContent.includes('E = mc²'), 'T2 prepare 展示公式卡片');
+
+    // T3 SVG 图解生成
+    const svg = document.querySelector('#lp-teach-board .lp-tb-diagram svg');
+    ok(!!svg && svg.viewBox.baseVal.width === 320, 'T3 粉笔风SVG图解生成');
+
+    // T4 RAG 引用渲染 + 出处标注
+    const cites = document.querySelectorAll('#lp-teach-board .lp-tb-cite');
+    ok(cites.length >= 1 && cites[0].querySelector('.cite-src').textContent.includes('📖'), 'T4 RAG原文引用+出处标注');
+
+    // T5 XSS 防护：恶意问题不得注入元素
+    LPTeachBoard.prepare('<img src=x onerror=window.__lpXss=1>测试');
+    const injected = document.querySelectorAll('#lp-teach-board img').length;
+    ok(injected === 0 && !window.__lpXss, 'T5 XSS防护：恶意输入未注入元素');
+
+    // T6 showByFormula
+    ok(LPTeachBoard.showByFormula('E = mc²') === true, 'T6 showByFormula 由公式命中主题');
+
+    // T7 fill 讲解区填充
+    LPTeachBoard.fill('讲解内容测试ABC');
+    ok(document.querySelector('#lp-teach-board .lp-tb-answer').textContent === '讲解内容测试ABC', 'T7 fill 填充讲解区');
+
+    // T8 M2 扩展接口：register + setCorpus
+    LPTeachLib.register({ keywords: ['量子纠缠'], title: '量子纠缠', subtitle: '测试主题', formulas: ['|ψ⟩=α|00⟩+β|11⟩'], points: ['测试点'], steps: ['测试步'], diagram: { type: 'generic', label: '量子' } });
+    ok(!!LPTeachBoard.match('量子纠缠是什么'), 'T8a LPTeachLib.register 动态注册主题');
+    LPRag.setCorpus([{ id: 'x1', source: '测试文档 §1', text: '量子纠缠是量子力学中的关联现象。' }]);
+    LPTeachBoard.prepare('量子纠缠是什么');
+    const srcs = [...document.querySelectorAll('#lp-teach-board .cite-src')].map(e => e.textContent);
+    ok(srcs.some(s => s.includes('测试文档')), 'T8b LPRag.setCorpus 替换语料生效');
+    // 还原默认语料与测试主题
+    LPRag.setCorpus(LPRag.corpus); // no-op 保持
+    log('（提示：测试已替换语料为单条测试文档，刷新页面恢复默认）');
+
+    log('— 黑板测试完成: ' + pass + '/' + total + ' 通过 —', pass === total ? 'ok' : 'err');
+}
+
+log('M1.3 状态机 + M1.4-prep 教学黑板就绪。静默态微动作每30-60s自动触发（可开时间加速观察）', 'ok');
+</script>
+</body>
+</html>

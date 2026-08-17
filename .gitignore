@@ -1,0 +1,76 @@
+# ======================== 密钥与环境变量（严禁提交） ========================
+.env
+.env.*
+!.env.example
+
+# ======================== Node.js ========================
+node_modules/
+package-lock.json
+
+# ======================== Python ========================
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# ======================== 日志与代理数据 ========================
+proxy.log
+proxy.log.bak
+*.log
+
+# ======================== 生成文件 ========================
+*.vec.json
+
+# ======================== 浏览器临时文件 ========================
+.chrome-tmp/
+.chrome-tmp2/
+
+# ======================== Office 临时文件 ========================
+~$*
+
+# ======================== 上传与测试 ========================
+uploads/
+parser_test_samples/
+_test_*.png
+
+# ======================== 大型 GLB 模型源文件（>50MB 或工程源） ========================
+书籍模板3D建模。.glb
+休闲装瑞克3D建模.glb
+assets/models/3d_books/book_highpoly_v1.glb
+
+# ======================== 工作伙伴内部数据 ========================
+.workbuddy/
+
+# ======================== 编辑器 / OS ========================
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+desktop.ini
+
+# ======================== ZCode 工作区 ========================
+.zcode/
+
+# 精简开源：排除冗余二进制与源包
+里克_瑞克和莫蒂_(Rick _Rick and Morty_爱给网_aigei_com/
+assets/models/3d_books/book_shell_v1.glb
+assets/models/3d_books/open_book_v1.glb
+assets/previews/
+assets/corpus/
+作品简介绍.zip
+启阅星程_方案PPT.zip
+启阅星程_方案PPT_完整版.pptx
+启阅星程_方案PPT.pptx
+商业计划书BP.docx
+启阅星程_商业计划书BP.docx
+作品简介绍.docx
+AI活页书项目文档.docx
+generated-images/
+models/rick/Rick_d_2k.jpg
+models/rick/Rick_d.png
+books/商业计划书BP.json
+books/article.html.json
+books/test.epub.json
+books/测试书.md.json
+books/随笔.txt.json

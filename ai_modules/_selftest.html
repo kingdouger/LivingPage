@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ai_modules 自测页 · LivingPage</title>
+<!-- ============================================================
+     模块自测页 / WB集成参考示例
+     加载: /ai_modules/lp-voice-engine.js + lp-companion.js
+     验证: UI注入 / 气泡流式显示 / 人设工作台 / 事件契约
+     语音实连测试需先启动: node doubao_proxy_server.js --api-key <Key>
+     ============================================================ -->
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: 'Microsoft YaHei', sans-serif; background: #0a1428; min-height: 100vh; color: #d0e8f0; position: relative; }
+.test-panel { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); width: 560px; background: rgba(8,15,28,.92); border: 1px solid rgba(0,220,255,.25); border-radius: 12px; padding: 18px 22px; z-index: 500; }
+.test-panel h1 { font-size: 16px; color: #00DCFF; margin-bottom: 12px; }
+.test-panel .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.test-panel button { padding: 8px 14px; border-radius: 8px; border: 1px solid rgba(0,220,255,.35); background: rgba(0,40,60,.8); color: #a0e8ff; cursor: pointer; font-size: 13px; }
+.test-panel button:hover { background: rgba(0,80,110,.9); }
+#log { font-size: 12px; line-height: 1.7; color: #8fb8cc; max-height: 200px; overflow-y: auto; background: rgba(0,0,0,.25); border-radius: 8px; padding: 10px 12px; font-family: Consolas, monospace; }
+#log .ok { color: #6fffa0; } #log .err { color: #ff8080; } #log .evt { color: #ffd166; }
+.hint { font-size: 11px; color: #567; margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="test-panel">
+    <h1>ai_modules 自测页（lp-voice-engine + lp-companion）</h1>
+    <div class="row">
+        <button onclick="testUI()">① UI注入检查</button>
+        <button onclick="testBubbleStream()">② 气泡流式显示</button>
+        <button onclick="testPersona()">③ 人设工作台</button>
+        <button onclick="testPersonaGen()">④ 人设模板生成</button>
+    </div>
+    <div id="log">等待测试…（事件日志将实时显示此处）</div>
+    <div class="hint">语音坞（左下🎤）与 🎭 按钮（右上）由模块自动注入。点击🎤可实测豆包实时语音（需代理已启动）。</div>
+</div>
+
+<script src="/ai_modules/lp-voice-engine.js"></script>
+<script src="/ai_modules/lp-companion.js"></script>
+<script>
+const logEl = document.getElementById('log');
+function log(msg, cls) {
+    const div = document.createElement('div');
+    if (cls) div.className = cls;
+    div.textContent = '[' + new Date().toLocaleTimeString() + '] ' + msg;
+    logEl.appendChild(div);
+    logEl.scrollTop = logEl.scrollHeight;
+}
+function assert(cond, name) {
+    log((cond ? '✓ PASS ' : '✗ FAIL ') + name, cond ? 'ok' : 'err');
+    return cond;
+}
+
+// ---- 初始化模块（契约标准用法） ----
+LPVoice.init({
+    dock: 'bottom-left',
+    caption: true,
+    mode: 'auto',
+    handlers: {
+        state: (s) => log('事件 state → ' + s, 'evt'),
+        asr: (t, i) => log('事件 asr(' + (i ? 'interim' : 'final') + ') → ' + t.slice(0, 30), 'evt'),
+        asrFinal: (t) => log('事件 asrFinal → ' + t.slice(0, 30), 'evt'),
+        chatDelta: (t) => log('事件 chatDelta → "' + t + '"', 'evt'),
+        chatDone: (t) => log('事件 chatDone → ' + (t || '').slice(0, 40) + '…', 'evt'),
+        audioStart: () => log('事件 audioStart', 'evt'),
+        audioEnd: () => log('事件 audioEnd', 'evt'),
+        error: (m) => log('事件 error → ' + m, 'evt')
+    },
+    chatFallback: async (text) => '[浏览器模式回声] 你刚才说：' + text
+});
+
+LPBubble.init({ fixedPos: { x: window.innerWidth / 2, y: window.innerHeight * 0.35 } });
+LPPersona.init({ voice: LPVoice });
+
+// ---- 测试① UI注入 ----
+function testUI() {
+    log('— 测试① UI注入 —');
+    let pass = true;
+    pass = assert(!!document.getElementById('lp-voice-dock'), '语音坞 #lp-voice-dock 已注入') && pass;
+    pass = assert(!!document.getElementById('lp-mic-btn'), '麦克风按钮 #lp-mic-btn 已注入') && pass;
+    pass = assert(!!document.getElementById('lp-voice-caption'), '字幕 #lp-voice-caption 已注入') && pass;
+    pass = assert(!!document.getElementById('lp-voice-settings'), '设置面板 #lp-voice-settings 已注入') && pass;
+    pass = assert(!!document.getElementById('lp-toast-container'), 'Toast容器已注入') && pass;
+    pass = assert(typeof LPVoice.toggle === 'function' && typeof LPVoice.start === 'function', 'LPVoice 控制方法齐全') && pass;
+    assert(pass, '测试① ' + (pass ? '全部通过' : '存在失败项'));
+}
+
+// ---- 测试② 气泡流式（模拟豆包delta节奏：100ms一个2-5字片段） ----
+function testBubbleStream() {
+    log('— 测试② 气泡流式显示（模拟LLM delta）—');
+    LPBubble.reset();
+    const frags = ['相对论的核心', '洞见在于：', '时间和空间', '并不是绝对的，', '它们会随观察者', '的运动状态', '而改变！E=mc²'];
+    let i = 0;
+    const t = setInterval(() => {
+        if (i >= frags.length) {
+            clearInterval(t);
+            setTimeout(() => {
+                LPBubble.finish();
+                const shown = document.getElementById('lp-bubble-text').textContent;
+                assert(shown === frags.join(''), '流式累积无丢字（完整' + frags.join('').length + '字）');
+            }, 1600);
+            return;
+        }
+        LPBubble.say(frags[i], true);
+        i++;
+    }, 100);
+    assert(!!document.getElementById('lp-bubble'), '气泡DOM已注入');
+}
+
+// ---- 测试③ 人设工作台 ----
+function testPersona() {
+    log('— 测试③ 人设工作台 —');
+    const wb = document.getElementById('lp-persona-workbench');
+    const btn = document.getElementById('lp-persona-btn');
+    let pass = assert(!!wb && !!btn, '🎭按钮与工作台弹窗已注入');
+    if (wb) {
+        wb.classList.add('visible');
+        pass = assert(!!document.getElementById('lp-wb-speed') && !!document.getElementById('lp-wb-style')
+                   && !!document.getElementById('lp-wb-persona') && !!document.getElementById('lp-wb-apply'), '工作台控件齐全（语速/风格/人设/应用）') && pass;
+        assert(pass, '测试③ ' + (pass ? '通过（弹窗已打开，可手动体验）' : '失败'));
+    }
+}
+
+// ---- 测试④ 人设模板 ----
+function testPersonaGen() {
+    log('— 测试④ 人设模板生成 —');
+    let pass = true;
+    ['学者·严谨', '分析师·务实', '诗人·感性', '工程师·耐心', '毒舌科学家'].forEach((s) => {
+        const p = LPPersona.buildDefaultPersona(s);
+        pass = assert(p.includes('活页书') && p.length > 60, '预设「' + s + '」生成OK（' + p.length + '字）') && pass;
+    });
+    assert(pass, '测试④ ' + (pass ? '全部通过' : '存在失败项'));
+}
+
+log('模块加载完成，LPVoice/LPBubble/LPPersona 就绪', 'ok');
+log('语音设置 mode=' + LPVoiceSettings.data.mode + ' speed=' + LPVoiceSettings.data.speed, 'evt');
+</script>
+</body>
+</html>

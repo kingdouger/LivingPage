@@ -1,0 +1,1357 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>活页书 LivingPage · 书页数字人伴侣</title>
+<style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #0d1220; font-family: "Microsoft YaHei", "PingFang SC", sans-serif; }
+    #container { position: absolute; inset: 0; }
+    canvas { display: block; }
+    /* 暗角氛围层：聚焦书桌中心，边缘压暗 */
+    #vignette {
+        position: absolute; inset: 0; pointer-events: none; z-index: 4;
+        background: radial-gradient(ellipse at 50% 44%, transparent 52%, rgba(4,7,14,0.55) 100%);
+    }
+
+    /* 顶部信息条 */
+    .topbar {
+        position: absolute; top: 18px; left: 50%; transform: translateX(-50%);
+        display: flex; align-items: baseline; gap: 16px; z-index: 10;
+        background: rgba(10,18,32,0.85); backdrop-filter: blur(10px);
+        border: 1px solid rgba(0,220,255,0.3); border-radius: 999px;
+        padding: 10px 22px; color: #d8f3ff; box-shadow: 0 6px 30px rgba(0,0,0,0.4);
+    }
+    #book-title { font-size: 16px; font-weight: bold; color: #00e5ff; letter-spacing: 1px; }
+    #page-info { font-size: 13px; color: #9ad; }
+
+    /* 底部控制条 */
+    .controls {
+        position: absolute; bottom: 26px; left: 50%; transform: translateX(-50%);
+        display: flex; align-items: center; gap: 12px; z-index: 10;
+    }
+    .controls button {
+        background: linear-gradient(135deg, #0a2a3a, #123a52); color: #d8f3ff;
+        border: 1px solid rgba(0,220,255,0.4); border-radius: 999px;
+        padding: 11px 20px; font-size: 14px; cursor: pointer; letter-spacing: 1px;
+        transition: all .15s;
+    }
+    .controls button:hover { background: linear-gradient(135deg, #0d3a52, #185a7a); box-shadow: 0 0 18px rgba(0,220,255,0.35); }
+    .controls button:active { transform: scale(0.96); }
+    #mic-btn { font-size: 16px; padding: 11px 18px; }
+    #mic-btn.listening { background: linear-gradient(135deg, #5a1a1a, #8a2a2a); border-color: rgba(255,120,120,0.6); }
+    #voice-status { font-size: 13px; color: #9ad; min-width: 120px; text-align: center; }
+
+    .hint {
+        position: absolute; bottom: 84px; left: 50%; transform: translateX(-50%);
+        z-index: 10; color: #5a7a8a; font-size: 12px; pointer-events: none;
+    }
+
+    /* 瑞克头顶气泡（3D 投影） */
+    .rick-bubble {
+        position: absolute; display: none; z-index: 15; max-width: 300px;
+        padding: 11px 15px; border-radius: 14px;
+        background: rgba(8,20,34,0.94); border: 1.5px solid rgba(0,255,150,0.5);
+        color: #c8ffe0; font-size: 14px; line-height: 1.55; box-shadow: 0 0 24px rgba(0,255,150,0.25);
+        transform: translate(-50%, -100%); pointer-events: none; transition: opacity 0.2s;
+    }
+    .rick-bubble::after {
+        content: ''; position: absolute; bottom: -10px; left: 50%; transform: translateX(-50%);
+        border-width: 10px 8px 0; border-style: solid; border-color: rgba(0,255,150,0.5) transparent transparent;
+    }
+    .rick-bubble.visible { display: block; }
+
+    #loading {
+        position: absolute; inset: 0; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; z-index: 50;
+        background: #0d1220; color: #9ad; font-size: 15px; gap: 14px;
+    }
+    #loading.hidden { display: none; }
+    .spinner { width: 40px; height: 40px; border-radius: 50%; border: 3px solid rgba(0,220,255,0.2); border-top-color: #00e5ff; animation: spin 0.8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .toast-wrap { position: absolute; top: 70px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; z-index: 60; }
+    .toast { background: rgba(10,30,45,0.92); border: 1px solid rgba(0,220,255,0.4); color: #a0e8ff; padding: 9px 18px; border-radius: 10px; font-size: 13px; backdrop-filter: blur(10px); animation: tin .3s ease; }
+    .toast.err { background: rgba(40,15,20,0.92); border-color: rgba(255,107,107,0.4); color: #ffb0b0; }
+    .toast.ok { background: rgba(10,35,25,0.92); border-color: rgba(0,255,170,0.4); color: #a0ffcc; }
+    @keyframes tin { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: translateY(0); } }
+
+    /* ===== ★ 整改：右上折叠搜索框 ===== */
+    .lp-search {
+        position: absolute; top: 70px; right: 22px; z-index: 30;
+        display: flex; align-items: center;
+        background: rgba(10,18,32,0.85); backdrop-filter: blur(10px);
+        border: 1px solid rgba(0,220,255,0.3); border-radius: 999px;
+        color: #d8f3ff; transition: width .25s ease, padding .25s ease, border-color .2s;
+        width: 42px; padding: 8px 10px; cursor: text; overflow: visible;
+    }
+    .lp-search:hover, .lp-search.open {
+        width: 360px; padding: 8px 14px;
+        border-color: rgba(0,220,255,0.6);
+        box-shadow: 0 4px 22px rgba(0,0,0,0.4);
+    }
+    .lp-search-icon { font-size: 15px; flex: 0 0 auto; opacity: 0.9; user-select: none; }
+    .lp-search-input {
+        flex: 1; min-width: 0; background: transparent; border: none; outline: none;
+        color: #d8f3ff; font-size: 13px; font-family: inherit;
+        padding: 0 8px; opacity: 0; transition: opacity .2s; width: 100%;
+    }
+    .lp-search:hover .lp-search-input, .lp-search.open .lp-search-input { opacity: 1; }
+    .lp-search-input::placeholder { color: #6a8a9a; }
+    .lp-search-results {
+        position: absolute; top: calc(100% + 6px); right: 0;
+        width: 360px; max-height: 360px; overflow-y: auto;
+        background: rgba(8,18,30,0.96); border: 1px solid rgba(0,220,255,0.35);
+        border-radius: 12px; backdrop-filter: blur(10px);
+        display: none; z-index: 31; box-shadow: 0 10px 36px rgba(0,0,0,0.5);
+    }
+    .lp-search-results.visible { display: block; }
+    .lp-search-result {
+        padding: 10px 14px; border-bottom: 1px solid rgba(0,220,255,0.1);
+        font-size: 12.5px; line-height: 1.6; color: #c8e0e8;
+        cursor: pointer; transition: background .12s;
+    }
+    .lp-search-result:hover { background: rgba(0,220,255,0.08); }
+    .lp-search-result:last-child { border-bottom: none; }
+    .lp-search-mode { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 6px;
+        font-size: 10px; font-style: normal; color: #7ee0a3; border: 1px solid rgba(0,255,170,0.35); }
+    .lp-search-result .src { font-size: 10.5px; color: #7fd0e8; margin-bottom: 4px; font-style: italic; }
+    .lp-search-result mark { background: rgba(255,209,102,0.4); color: #fff2c0; padding: 0 2px; border-radius: 3px; }
+    .lp-search-empty { padding: 18px; text-align: center; color: #6a8a9a; font-size: 12px; }
+
+    /* ===== ★ 整改：右侧可折叠历史面板（豆包 AI 风格）===== */
+    .lp-history {
+        position: absolute; top: 50%; right: 0; transform: translateY(-50%);
+        z-index: 20; display: flex; flex-direction: row-reverse; align-items: stretch;
+    }
+    .lp-history-handle {
+        width: 38px; background: rgba(10,18,32,0.88); backdrop-filter: blur(10px);
+        border: 1px solid rgba(0,220,255,0.35); border-right: none;
+        border-radius: 12px 0 0 12px; color: #d8f3ff;
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        gap: 6px; cursor: pointer; padding: 16px 0;
+        font-size: 12px; letter-spacing: 1px; user-select: none;
+        transition: background .2s;
+    }
+    .lp-history-handle:hover { background: rgba(10,30,48,0.95); color: #00e5ff; }
+    .lp-history-panel {
+        width: 0; overflow: hidden; transition: width .3s ease;
+        background: rgba(8,18,30,0.94); backdrop-filter: blur(12px);
+        border: 1px solid rgba(0,220,255,0.3); border-right: none;
+        border-radius: 12px 0 0 12px;
+        display: flex; flex-direction: column;
+    }
+    .lp-history.open .lp-history-panel { width: 340px; }
+    .lp-history-head {
+        display: flex; align-items: center; justify-content: space-between;
+        padding: 12px 16px; border-bottom: 1px solid rgba(0,220,255,0.18);
+        font-size: 13px; color: #00e5ff; letter-spacing: 1px; white-space: nowrap;
+    }
+    .lp-history-list { flex: 1; overflow-y: auto; padding: 10px 12px; max-height: 70vh; }
+    .lp-history-item {
+        padding: 10px 12px; margin-bottom: 8px;
+        background: rgba(0,0,0,0.22); border-radius: 10px;
+        border-left: 3px solid rgba(0,220,255,0.45);
+        font-size: 12.5px; line-height: 1.55;
+    }
+    .lp-history-q { color: #00e5ff; font-size: 12px; margin-bottom: 4px; font-weight: bold; }
+    .lp-history-q::before { content: '👤 '; }
+    .lp-history-a { color: #c8e0e8; }
+    .lp-history-a::before { content: '🧪 '; }
+    .lp-history-meta { font-size: 10.5px; color: #6a8a9a; margin-top: 6px; font-style: italic; }
+    .lp-history-empty { text-align: center; color: #6a8a9a; padding: 40px 10px; font-size: 12.5px; }
+
+    /* ★ M3.2 拖拽导入 */
+    .import-btn {
+        margin-left: 10px; padding: 3px 10px; font-size: 12px; cursor: pointer;
+        background: rgba(0,220,255,0.12); color: #aef0ff; border: 1px solid rgba(0,220,255,0.4);
+        border-radius: 6px;
+    }
+    .import-btn:hover { background: rgba(0,220,255,0.22); }
+    #drop-overlay {
+        position: fixed; inset: 0; z-index: 9999; display: none;
+        align-items: center; justify-content: center;
+        background: rgba(0, 30, 45, 0.78); backdrop-filter: blur(3px);
+        border: 3px dashed rgba(0,220,255,0.7);
+    }
+    #drop-overlay.show { display: flex; }
+    #drop-overlay .drop-inner {
+        text-align: center; color: #cdeefb; font-size: 22px; font-weight: bold;
+        padding: 40px 60px; border-radius: 14px; background: rgba(0,0,0,0.25);
+    }
+    #drop-overlay .drop-sub { font-size: 13px; font-weight: normal; color: #8fc7da; margin-top: 10px; }
+</style>
+</head>
+<body>
+<div id="container"></div>
+<div id="vignette"></div>
+
+<div class="topbar">
+    <span id="book-title">活页书</span>
+    <span id="page-info">加载中…</span>
+    <button class="import-btn" id="import-btn" title="拖入或选择文档，生成 3D 活页书（PDF/Word/EPUB/HTML/TXT/MD）">📂 导入文档</button>
+</div>
+
+<div class="controls">
+    <button id="prev">◀</button>
+    <button id="mic-btn" title="与书对话">🎤</button>
+    <button id="next">▶</button>
+    <span id="voice-status">语音未开启</span>
+</div>
+<div class="hint">🖱️ 左键旋转视角 · 中键平移 · 滚轮缩放 · 右键移动书 · Ctrl+滚轮缩放书 · <b>Home</b>主视角 · 1全景/2书/3黑板 · ←→翻页 · Q/E转书 · 🎤语音</div>
+
+<div id="rick-bubble" class="rick-bubble"><div id="rick-bubble-text"></div></div>
+<div class="toast-wrap" id="toast-wrap"></div>
+
+<!-- ★ 整改：右上折叠搜索框（用户主动检索） -->
+<div class="lp-search" id="lp-search">
+    <span class="lp-search-icon">🔍</span>
+    <input class="lp-search-input" id="lp-search-input" type="text" maxlength="80" placeholder="检索文档内容…（Enter 搜索）">
+    <div class="lp-search-results" id="lp-search-results"></div>
+</div>
+
+<!-- ★ 整改：右侧可折叠历史面板（豆包 AI 风格）-->
+<div class="lp-history" id="lp-history">
+    <div class="lp-history-handle" id="lp-history-handle" title="展开/折叠对话历史">📜<br>历史</div>
+    <div class="lp-history-panel">
+        <div class="lp-history-head"><span>📜 对话历史</span><span id="lp-history-count" style="color:#6a8a9a;font-size:11px;"></span></div>
+        <div class="lp-history-list" id="lp-history-list"><div class="lp-history-empty">（暂无对话历史）</div></div>
+    </div>
+</div>
+
+<div id="loading">
+    <div class="spinner"></div>
+    <div id="loading-text">正在活化文档…</div>
+</div>
+
+<!-- ★ M3.2 拖拽导入：全屏拖放区 + 隐藏文件选择器 -->
+<div id="drop-overlay">
+    <div class="drop-inner">📥 松开以导入文档
+        <div class="drop-sub">支持 PDF · Word · EPUB · HTML · TXT · Markdown（将自动转译为 3D 活页书）</div>
+    </div>
+</div>
+<input type="file" id="file-input" accept=".pdf,.docx,.doc,.csv,.tsv,.epub,.html,.htm,.txt,.md,.markdown" style="display:none">
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/OBJLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<!-- ★ M1.4 联调：ai_modules 四模块（语音引擎/气泡+人设工作台/三级状态机/教学黑板） -->
+<script src="/ai_modules/lp-voice-engine.js"></script>
+<script src="/ai_modules/lp-companion.js"></script>
+<script src="/ai_modules/lp-companion-state.js"></script>
+<script src="/ai_modules/lp-teachboard.js"></script>
+<!-- ★ M2.1：语义结构化（页级关键词/摘要/概念，供性格生成与随书黑板消费） -->
+<script src="/ai_modules/lp-semantic.js"></script>
+<!-- ★ M3.1：Embedding 客户端 + 页级向量缓存（LPRag.searchHybrid 混合检索用；无 Key 自动降级） -->
+<script src="/ai_modules/lp-embedding.js"></script>
+<!-- ★ S1 场景模块：夜间书房（拆分自内联，接口见 lp-scene.js 头注） -->
+<script src="/ai_modules/lp-scene.js"></script>
+<!-- ★ 性能护栏：FPS 探针 + 低帧自动降级（演示保险） -->
+<script src="/ai_modules/lp-perf.js"></script>
+<!-- ★ M2.3/M2.4：性格生成 v2（文风分析+音色映射）/ 知识点自动挖掘（随书黑板） -->
+<script src="/ai_modules/lp-persona-v2.js"></script>
+<script src="/ai_modules/lp-topic-miner.js"></script>
+<!-- ★ T6：拟真 3D 翻页引擎（时间步进 + RAF 冻结兜底 + 纸页弯曲，替代帧率耦合旧实现） -->
+<script src="/ai_modules/lp-flip.js"></script>
+<script>
+/* ============================================================
+   活页书 LivingPage —— 书页数字人伴侣（整合版）
+   ============================================================
+   3D 书翻页(BookReader) + 瑞克数字人(OBJ) + 豆包实时语音 + RAG 检索 + 原文引用
+   ============================================================ */
+
+// ---------- 工具 ----------
+function showToast(msg, type, dur) {
+    const wrap = document.getElementById('toast-wrap');
+    const t = document.createElement('div');
+    t.className = 'toast' + (type === 'err' ? ' err' : type === 'ok' ? ' ok' : '');
+    t.textContent = msg;
+    wrap.appendChild(t);
+    setTimeout(() => { t.style.opacity = '0'; t.style.transition = 'opacity .4s'; setTimeout(() => t.remove(), 400); }, dur || 3200);
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function truncate(s, n) { s = String(s || ''); return s.length > n ? s.slice(0, n) + '…' : s; }
+
+/* ----------------------------------------------------------
+ * PagePreloader —— 滑动窗口预渲染（可复用）
+ * ---------------------------------------------------------- */
+const PAGE_W = 900, PAGE_H = 1250; // ★ 提高分辨率 → 3D 书页文字更清晰
+
+class PagePreloader {
+    constructor(book, opts = {}) {
+        this.book = book;
+        this.windowSize = opts.windowSize || 10;
+        this.renderPage = opts.renderPage || PagePreloader.defaultRender;
+        this.cache = new Map();
+        this.window = null;
+    }
+    static defaultRender(page, no, book) { return renderPageToCanvas(page, no, book); }
+    _pageObj(no) { return this.book.pages[no - 1] || null; }
+    getTexture(no) {
+        let e = this.cache.get(no);
+        if (e) { e.hit = Date.now(); return e.texture; }
+        const page = this._pageObj(no);
+        if (!page) return null;
+        const canvas = this.renderPage(page, no, this.book);
+        const texture = new THREE.CanvasTexture(canvas);
+        texture.flipY = true;           // ★ Canvas 原点左上，Plane UV 左下；要 flipY=true 文字才是正面朝上（默认行为，显式声明）
+        texture.anisotropy = 4;
+        texture.encoding = THREE.sRGBEncoding;
+        this.cache.set(no, { texture, hit: Date.now() });
+        return texture;
+    }
+    update(leftPage, rightPage) {
+        const total = this.book.pages.length;
+        const start = Math.max(1, leftPage - Math.floor((this.windowSize - 2) / 2));
+        const end = Math.min(total, rightPage + Math.ceil((this.windowSize - 2) / 2));
+        this.window = { start, end };
+        for (const [no, v] of this.cache) {
+            if (no < start || no > end) { v.texture.dispose(); this.cache.delete(no); }
+        }
+        for (let no = start; no <= end; no++) this.getTexture(no);
+        return this.window;
+    }
+    get cacheSize() { return this.cache.size; }
+}
+
+function renderPageToCanvas(page, no, book) {
+    const canvas = document.createElement('canvas');
+    canvas.width = PAGE_W; canvas.height = PAGE_H;
+    const ctx = canvas.getContext('2d');
+    // 纸面底色 + 边缘阴影
+    ctx.fillStyle = '#f7f0de';
+    ctx.fillRect(0, 0, PAGE_W, PAGE_H);
+    const edge = ctx.createLinearGradient(0, 0, PAGE_W, 0);
+    edge.addColorStop(0, 'rgba(120,100,70,0.10)');
+    edge.addColorStop(0.5, 'rgba(120,100,70,0)');
+    edge.addColorStop(1, 'rgba(120,100,70,0.10)');
+    ctx.fillStyle = edge; ctx.fillRect(0, 0, PAGE_W, PAGE_H);
+
+    // ★ 排版参数优化：更舒适的行高/段距/边距 + 首行缩进 + 标题样式
+    const marginX = 64, marginTop = 72, lineH = 30, paraGap = 14, indent = 34;
+    let y = marginTop;
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+    const chapter = (page.chapter || page.section || '');
+    if (chapter) {
+        // 章节眉：加粗 + 深色
+        ctx.fillStyle = '#7a5c30';
+        ctx.font = 'bold 14px "Microsoft YaHei", serif';
+        ctx.fillText(chapter, marginX, y);
+        ctx.fillStyle = '#c9b896';
+        ctx.fillRect(marginX, y + 10, PAGE_W - marginX * 2, 1.5);
+        y += 42;
+    }
+    const paragraphs = page.paragraphs || [page.text || ''];
+    const maxW = PAGE_W - marginX * 2;
+    const bodyFont = '17px "Microsoft YaHei", "SimSun", serif';
+    const titleFont = 'bold 19px "Microsoft YaHei", "SimSun", serif';
+    for (const para of paragraphs) {
+        const text = (para || '').trim();
+        if (!text) continue;
+        const isTitle = text.length <= 18;  // 短段作为小标题
+        ctx.font = isTitle ? titleFont : bodyFont;
+        // 自动换行
+        const lines = [];
+        let line = '';
+        for (const ch of text) {
+            if (ctx.measureText(line + ch).width > maxW) { lines.push(line); line = ch; }
+            else line += ch;
+        }
+        if (line) lines.push(line);
+        // 绘制：单行标题居中加粗；正文首行缩进两字符
+        for (let li = 0; li < lines.length; li++) {
+            if (y + lineH > PAGE_H - 56) break;
+            const ln = lines[li];
+            if (isTitle && lines.length === 1) {
+                ctx.fillStyle = '#5a4630';
+                ctx.fillText(ln, marginX + (maxW - ctx.measureText(ln).width) / 2, y + 20);
+            } else if (isTitle) {
+                ctx.fillStyle = '#5a4630';
+                ctx.fillText(ln, marginX, y + 20);
+            } else {
+                ctx.fillStyle = '#3a3128';
+                ctx.fillText(ln, marginX + (li === 0 ? indent : 0), y + 20);  // ★ 首行缩进
+            }
+            y += lineH;
+        }
+        y += paraGap;
+        if (y + lineH > PAGE_H - 56) break;
+    }
+    // 页码页脚
+    ctx.fillStyle = '#8a8060';
+    ctx.font = '14px "Microsoft YaHei", serif';
+    ctx.fillText(String(no), PAGE_W / 2 - 8, PAGE_H - 32);
+    return canvas;
+}
+
+/* ----------------------------------------------------------
+ * 动态 RAG 检索器 → M1.4 起由 ai_modules/lp-teachboard.js 的 LPRag 提供
+ * （语料来自当前加载书籍，setCorpus 时 IDF 自动重建；含主题词加权）
+ * ---------------------------------------------------------- */
+const RagRetriever = LPRag; // 兼容别名：保留既有调用点
+
+// 从书籍数据构建 RAG 语料（每页一段，带章节/页码出处；剔除版权页噪声）
+// ★ M2.1 决策（评估数据裁决）：语料保持纯正文，语义字段(keywords/summary)
+//   不进检索面（实测净收益为负），供 M2.3 性格生成 / M2.4 随书黑板消费
+function buildCorpusFromBook(book) {
+    const corpus = [];
+    (book.pages || []).forEach(p => {
+        const text = (p.text || '').trim();
+        if (!text) return;
+        if ((p.chapter || '').indexOf('版权') === 0 || (p.section || '').indexOf('版权') === 0) return; // 版权/目录页噪声（chapter 或 section）
+        corpus.push({
+            id: 'p' + p.no,
+            source: ((p.chapter || p.section || '正文') + ' · 第' + p.no + '页'),
+            text: text.slice(0, 400),  // 每页取前 400 字作检索片段
+            keywords: p.keywords || [], // ★ M2.2：仅供 PRF 低置信二轮反馈，不进一轮打分面
+        });
+    });
+    return corpus;
+}
+
+/* ----------------------------------------------------------
+ * PCM 播放器 / 麦克风采集 / 豆包Realtime会话
+ * → M1.4 起由 ai_modules/lp-voice-engine.js 提供（含浏览器回退/多订阅/兜底）
+ * ---------------------------------------------------------- */
+
+/* ============================================================
+ * 3D 场景：夜间书房（已模块化 → ai_modules/lp-scene.js）
+ * 页面只保留胶水：scene/camera/renderer + 黑板句柄 + 氛围更新入口
+ * ============================================================ */
+const container = document.getElementById('container');
+const sceneAPI = LPScene.create(container);
+const scene = sceneAPI.scene;
+const camera = sceneAPI.camera;
+const renderer = sceneAPI.renderer;
+const canvasTex = sceneAPI.helpers.canvasTex;   // 书本材质（皮革/纸页）复用
+const boardCanvas = sceneAPI.board.canvas;
+const boardCtx = sceneAPI.board.ctx;
+const boardTexture = sceneAPI.board.texture;
+function clearBoard() { sceneAPI.board.clear(); }
+function fadeBoard() { sceneAPI.board.fade(); }
+// 书本分组
+const book = new THREE.Group();
+scene.add(book);
+const PAGE3D_W = 1.06, PAGE3D_H = 1.5, THICK = 0.035;
+// 封面皮革纹理（深棕 + 压纹噪点 + 烫金边线）
+const leatherTex = canvasTex(512, 512, (g, w, h) => {
+    g.fillStyle = '#4a2f1b'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 3200; i++) {
+        g.fillStyle = Math.random() < .5 ? 'rgba(255,220,170,0.03)' : 'rgba(0,0,0,0.06)';
+        g.fillRect(Math.random() * w, Math.random() * h, 2, 2);
+    }
+    g.strokeStyle = 'rgba(212,175,110,0.4)'; g.lineWidth = 3;
+    g.strokeRect(16, 16, w - 32, h - 32);
+});
+const cover = new THREE.Mesh(
+    new THREE.BoxGeometry(PAGE3D_W * 2 + 0.12, PAGE3D_H + 0.1, THICK),
+    new THREE.MeshStandardMaterial({ map: leatherTex, roughness: 0.62 })
+);
+cover.position.set(0, 0.04, -THICK / 2 - 0.01); // ★ 桌面 y=0 上方；封底在书页后面避免遮挡
+cover.castShadow = true; cover.receiveShadow = true; book.add(cover);
+// 书脊（书顶横向窄条，强化"书"的轮廓）
+const spine = new THREE.Mesh(new THREE.BoxGeometry(PAGE3D_W * 2 + 0.12, THICK + 0.02, THICK + 0.01),
+    new THREE.MeshStandardMaterial({ map: leatherTex, roughness: 0.62 }));
+spine.position.set(0, 0.02 + PAGE3D_H / 2 + 0.045, -0.012);
+spine.castShadow = true; book.add(spine);
+// 纸页断面（页面四周微微泛黄的纸层，z 略厚于单页）
+const pageEdgeTex = canvasTex(256, 64, (g, w, h) => {
+    g.fillStyle = '#efe6cd'; g.fillRect(0, 0, w, h);
+    for (let x = 0; x < w; x += 3) {
+        g.globalAlpha = 0.12 + Math.random() * 0.1;
+        g.fillStyle = '#c9b896';
+        g.fillRect(x, 0, 1.4, h);
+    }
+    g.globalAlpha = 1;
+});
+const pageBlock = new THREE.Mesh(new THREE.BoxGeometry(PAGE3D_W * 2 - 0.015, PAGE3D_H - 0.015, 0.012),
+    new THREE.MeshStandardMaterial({ map: pageEdgeTex, roughness: 0.9 }));
+pageBlock.position.set(0, 0.02, -0.006);
+pageBlock.receiveShadow = true; book.add(pageBlock);
+// 书签丝带（贴右页表面，从书顶垂下一截）
+const ribbon = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.6, 0.006),
+    new THREE.MeshStandardMaterial({ color: 0x8a2430, roughness: 0.8 }));
+ribbon.position.set(-0.12, 0.02 + PAGE3D_H / 2 - 0.32, 0.004);
+book.add(ribbon);
+
+const pageMat = () => new THREE.MeshStandardMaterial({ map: null, side: THREE.DoubleSide, roughness: 0.55 });
+const leftPage = new THREE.Mesh(new THREE.PlaneGeometry(PAGE3D_W, PAGE3D_H), pageMat());
+leftPage.position.set(-PAGE3D_W / 2, 0.02, 0); leftPage.castShadow = true; book.add(leftPage);
+const rightPage = new THREE.Mesh(new THREE.PlaneGeometry(PAGE3D_W, PAGE3D_H), pageMat());
+rightPage.position.set(PAGE3D_W / 2, 0.02, 0); rightPage.castShadow = true; book.add(rightPage);
+
+const flipPivot = new THREE.Group(); book.add(flipPivot);
+const flipPage = new THREE.Mesh(new THREE.PlaneGeometry(PAGE3D_W, PAGE3D_H), pageMat());
+flipPage.position.set(PAGE3D_W / 2, 0.04, 0.02); flipPivot.add(flipPage); flipPivot.visible = false; // ★ z=0.02 翻页时位于书脸前方，避免与文字 Plane 深度冲突
+
+/* ---------- ★ 书籍 3D 模型替换：加载用户提供的 GLB 书模板（减面后） ---------- */
+// 减面模型 models/book/book_shell.glb（由 decimate_glb.py 从 73MB 高模生成，1.2MB/5.5万三角形）
+// 混合方案：GLB 提供书的立体外观（封面/书脊/纸张立体感）；文字仍由左右 Plane 渲染（保留翻页）
+const SHELL_URL = 'models/book/book_shell.glb';
+let bookShell = null;
+const SHELL_TILT = Math.PI / 2; // ★ 书页倾斜角（绕X轴，弧度）：π/2 把原生 +Y 朝上的 GLB 书页翻到 +Z（正对观众/摄像头）。
+                                  //   旋转后书页表面落在 z=0，与左右文字 Plane 同面 → 翻页绑定到 3D 书模型。
+                                  //   若模型原生书页法线不是 +Y（例如已朝 +Z），改为 0；朝 -Y 改为 -π/2。
+function loadBookShell() {
+    if (typeof THREE.GLTFLoader === 'undefined') return;
+    const loader = new THREE.GLTFLoader();
+    loader.load(SHELL_URL, (gltf) => {
+        bookShell = gltf.scene;
+        // ★ 让 GLB 书模型正对观众：页面法线 → +Z（朝向摄像头）。
+        //   旋转后再算包围盒 → 后续 scale / 居中 / z-max 对齐都基于旋转后的几何。
+        //   结果：GLB 书页表面落在 z=0，与左右文字 Plane 同面（z=0, 法线 +Z），
+        //         文字"贴合书页"；翻页 flipPage 在同一平面翻动 → 翻页动画绑定到 3D 书模型，
+        //         彻底替代之前"前方单薄木板"的翻页方式。
+        bookShell.rotation.x = SHELL_TILT;
+        bookShell.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(bookShell);
+        const size = new THREE.Vector3(); box.getSize(size);
+        const scale = (PAGE3D_W * 2 + 0.12) / size.x;  // 归一化：宽度对齐现有书(2.24)
+        bookShell.scale.setScalar(scale);
+        // 中心对齐：x 居中、y 底部对齐、z 书页表面(z最大)对齐到书页平面
+        const box2 = new THREE.Box3().setFromObject(bookShell);
+        const c = new THREE.Vector3(); box2.getCenter(c);
+        bookShell.position.x -= c.x;
+        bookShell.position.y -= box2.min.y;
+        bookShell.position.z -= box2.max.z + 0.012; // 书壳表面退后 12mm，避免与文字 Plane(z=0) 深度冲突(z-fighting)
+        bookShell.position.y += 0.02;       // 略高于桌面
+        bookShell.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+        book.add(bookShell);
+        // 隐藏程序化书壳（封面/书脊/纸页断面/书签），改用 GLB 外观
+        cover.visible = false; spine.visible = false; pageBlock.visible = false; ribbon.visible = false;
+        console.log('[BookShell] GLB 书壳加载成功，已替换程序化书壳');
+    }, undefined, (err) => {
+        console.warn('[BookShell] GLB 加载失败，回退程序化书壳:', err && err.message || err);
+        // 保持程序化书壳（默认可见）
+    });
+}
+loadBookShell();
+
+/* ---------- 瑞克数字人 ---------- */
+let rickModel = null;      // OBJ 模型或占位人形
+const RICK_HEIGHT = 1.6;
+
+function createRickPlaceholder() {
+    // 简单人形占位（OBJ 加载失败时使用）：身体 + 头 + 眼睛
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.9, 16), new THREE.MeshStandardMaterial({ color: 0x5b7c8a, roughness: 0.6 }));
+    body.position.y = 0.55; body.castShadow = true; g.add(body);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 24, 24), new THREE.MeshStandardMaterial({ color: 0xcfe0e8, roughness: 0.5 }));
+    head.position.y = 1.25; head.castShadow = true; g.add(head);
+    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), new THREE.MeshBasicMaterial({ color: 0x123 }));
+    eyeL.position.set(-0.08, 1.3, 0.19); g.add(eyeL);
+    const eyeR = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), new THREE.MeshBasicMaterial({ color: 0x123 }));
+    eyeR.position.set(0.08, 1.3, 0.19); g.add(eyeR);
+    return g;
+}
+
+function loadRickModel() {
+    if (typeof THREE.OBJLoader !== 'undefined') {
+        const loader = new THREE.OBJLoader();
+        loader.load('models/rick/Rick.obj', (object) => {
+            const texLoader = new THREE.TextureLoader();
+            texLoader.load('models/rick/Rick_d_2k.jpg', (texture) => {
+                texture.encoding = THREE.sRGBEncoding; texture.flipY = false; texture.anisotropy = 8;
+                const mat = new THREE.MeshStandardMaterial({ map: texture, roughness: 0.65, side: THREE.DoubleSide });
+                const box = new THREE.Box3().setFromObject(object);
+                const size = new THREE.Vector3(); box.getSize(size);
+                object.scale.setScalar(RICK_HEIGHT / size.y);
+                const box2 = new THREE.Box3().setFromObject(object);
+                object.position.y -= box2.min.y;
+                object.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.material = mat; } });
+                rickModel = new THREE.Group(); rickModel.add(object);
+                rickModel.position.set(1.85, 0, 0.55); rickModel.rotation.y = -0.55;
+                scene.add(rickModel);
+                LPBubble.getAnchor = () => rickModel;
+            }, undefined, () => { rickModel = createRickPlaceholder(); rickModel.position.set(1.85, 0, 0.55); rickModel.rotation.y = -0.55; scene.add(rickModel); LPBubble.getAnchor = () => rickModel; });
+        }, undefined, () => { rickModel = createRickPlaceholder(); rickModel.position.set(1.85, 0, 0.55); rickModel.rotation.y = -0.55; scene.add(rickModel); LPBubble.getAnchor = () => rickModel; });
+    } else {
+        rickModel = createRickPlaceholder(); rickModel.position.set(1.85, 0, 0.55); rickModel.rotation.y = -0.55; scene.add(rickModel); LPBubble.getAnchor = () => rickModel;
+    }
+}
+
+/* ---------- 头顶气泡（3D 投影 + 打字机） ---------- */
+const RickSpeech = {
+    bubble: null, bubbleText: null, fullText: '', shownLen: 0, timer: null, lastUpdate: 0, target3D: null,
+    _turnActive: false, _hideT: null,
+    init() {
+        this.bubble = document.getElementById('rick-bubble');
+        this.bubbleText = document.getElementById('rick-bubble-text');
+    },
+    // ★ 多轮问答重置：每轮回答的首个 delta 清空 fullText，避免上一轮文本被拼接累积
+    say(text, isDelta) {
+        if (!this._turnActive) {           // 新一轮回答开始 → 重置
+            this.fullText = ''; this.shownLen = 0; this._turnActive = true;
+            clearTimeout(this._hideT);      // 取消上一轮的自动隐藏定时器
+            this.bubble.classList.add('visible');
+        }
+        if (isDelta !== false) this.fullText += (text || '');
+        else if (text) this.fullText = text;
+        if (this.timer) return;
+        const CHAR_MS = 50;        // ★ 适中：20 字/秒（原 28 字/秒偏快）
+        const PAUSE_MS = 350;      // ★ 句末自然停顿
+        const isBoundary = ch => /[。！？…\n]/.test(ch);
+        const tick = () => {
+            if (this.shownLen < this.fullText.length) {
+                const ch = this.fullText[this.shownLen];
+                this.shownLen++;
+                this.bubbleText.textContent = this.fullText.slice(0, this.shownLen);
+                this.lastUpdate = performance.now();
+                this.timer = setTimeout(tick, isBoundary(ch) ? PAUSE_MS : CHAR_MS);
+            } else {
+                const idle = performance.now() - this.lastUpdate;
+                if (idle > 1500) { this.timer = null; return; }
+                this.timer = setTimeout(tick, 120);
+            }
+        };
+        this.timer = setTimeout(tick, CHAR_MS);
+    },
+    finish() {
+        if (this.timer) { clearTimeout(this.timer); this.timer = null; } // ★ 修正：timer 由 setTimeout 创建，须用 clearTimeout
+        this.shownLen = this.fullText.length;
+        this.bubbleText.textContent = this.fullText;
+        this._turnActive = false;  // 本轮结束，下一轮 say 会重新重置
+        clearTimeout(this._hideT);
+        this._hideT = setTimeout(() => this.bubble.classList.remove('visible'), 6000);
+    },
+    update(cam) {
+        if (!this.bubble || !this.target3D) return;
+        if (!this.bubble.classList.contains('visible')) return;
+        const pos = new THREE.Vector3();
+        this.target3D.getWorldPosition(pos);
+        pos.y += RICK_HEIGHT + 0.25;
+        pos.project(cam);
+        if (pos.z > 1) { this.bubble.style.opacity = '0'; return; }
+        this.bubble.style.opacity = '1';
+        this.bubble.style.left = ((pos.x * 0.5 + 0.5) * window.innerWidth) + 'px';
+        this.bubble.style.top = ((-pos.y * 0.5 + 0.5) * window.innerHeight) + 'px';
+    },
+    hide() { if (this.timer) { clearTimeout(this.timer); this.timer = null; } clearTimeout(this._hideT); this.bubble.classList.remove('visible'); this.fullText = ''; this.shownLen = 0; this._turnActive = false; }
+};
+
+/* ---------- 黑板板书系统（瑞克讲解时在 3D 黑板上写粉笔字） ---------- */
+const BlackBoard = {
+    ctx: boardCtx, canvas: boardCanvas, texture: boardTexture,
+    clear() { clearBoard(); this.texture.needsUpdate = true; },
+    // 写入文字（onTTSEnd 时把完整 chatBuffer 写上）
+    write(text) {
+        clearBoard();
+        // 顶部粉笔标题小字 + 正文
+        this.ctx.fillStyle = '#ffd166';
+        this.ctx.font = '18px "Microsoft YaHei", serif';
+        this.ctx.fillText('🧪 Rick says:', 20, 30);
+        this.ctx.fillStyle = '#f0f4e8';
+        this.ctx.font = '22px "Microsoft YaHei", serif';
+        // 自动换行 + 粉笔风轻微抖动手写感
+        const lines = [];
+        const maxW = this.canvas.width - 40;
+        let line = '';
+        for (const ch of text) {
+            if (this.ctx.measureText(line + ch).width > maxW) { lines.push(line); line = ch; }
+            else line += ch;
+        }
+        if (line) lines.push(line);
+        let y = 70;
+        const lh = 30;
+        for (const ln of lines) {
+            if (y + lh > this.canvas.height - 20) break;
+            // 粉笔手写感：每个字 x 微抖 + 半透明
+            this.ctx.save();
+            this.ctx.globalAlpha = 0.92;
+            let x = 20;
+            for (const ch of ln) {
+                const jx = x + (Math.random() - 0.5) * 0.8;
+                const jy = y + (Math.random() - 0.5) * 0.8;
+                this.ctx.fillText(ch, jx, jy);
+                x += this.ctx.measureText(ch).width;
+            }
+            this.ctx.restore();
+            y += lh;
+        }
+        this.texture.needsUpdate = true;
+    }
+};
+
+/* ----------------------------------------------------------
+ * T5 记忆成长：对话历史持久化 + 主题画像 + 跨文档关联（localStorage 纯本地）
+ * ---------------------------------------------------------- */
+const MemoryStore = {
+    key: 'livingpage_memory_v1',
+    data: { history: [], topics: {}, lastBook: '' },
+    load() {
+        try { const s = localStorage.getItem(this.key); if (s) this.data = JSON.parse(s); } catch (e) {}
+        return this.data;
+    },
+    save() {
+        try { localStorage.setItem(this.key, JSON.stringify(this.data)); } catch (e) {}
+    },
+    // 记录一轮对话：问题 + 回答 + 书名 + 检索到的主题（章节来源）
+    record(question, answer, bookTitle, topic) {
+        this.load();
+        this.data.history.push({
+            q: (question || '').slice(0, 200),
+            a: (answer || '').slice(0, 300),
+            book: bookTitle, topic: topic || '', t: Date.now()
+        });
+        if (this.data.history.length > 100) this.data.history = this.data.history.slice(-100);
+        if (topic) {
+            const k = (bookTitle || '') + '|' + topic;
+            this.data.topics[k] = (this.data.topics[k] || 0) + 1;
+        }
+        this.data.lastBook = bookTitle || '';
+        this.save();
+    },
+    // 画像摘要：读者最关心的主题 Top5（「章节×次数」）
+    summary() {
+        this.load();
+        const entries = Object.entries(this.data.topics).sort((a, b) => b[1] - a[1]).slice(0, 5);
+        if (!entries.length) return '';
+        return entries.map(([k, v]) => k.split('|')[1] + '×' + v).join('、');
+    },
+    // 跨文档关联：当前主题是否在其他书也关注过
+    crossDocHint(topic, currentBook) {
+        this.load();
+        if (!topic) return null;
+        const base = topic.split('·')[0].trim();
+        for (const k of Object.keys(this.data.topics)) {
+            const [book, t] = k.split('|');
+            if (book && book !== currentBook && base && t.startsWith(base.slice(0, 4))) {
+                return '你之前在《' + book + '》也关注过「' + t + '」';
+            }
+        }
+        return null;
+    },
+    // 会话开始：把画像摘要注入 persona（让数字人"记得"读者关心什么）
+    injectPersona(persona) {
+        const s = this.summary();
+        if (!s) return persona;
+        return persona + '\n【你的记忆】读者之前最关心的话题：' + s + '。可结合这些话题主动关联、温故知新。';
+    }
+};
+
+/* ----------------------------------------------------------
+ * 瑞克行为模式：闲置呼吸/转头/走近用户 + 随机闲置动作
+ * ---------------------------------------------------------- */
+const RickBehavior = {
+    state: 'idle',
+    baseX: 1.85, baseZ: 0.55, baseRotY: -0.55,
+    currentX: 1.85, currentZ: 0.55, currentRotY: -0.55,
+    targetX: 1.85, targetZ: 0.55, targetRotY: -0.55,
+    idleNextAt: 0,
+    idleAnim: null,        // 当前正在播放的闲置微动作
+    // 切换状态：listening | speaking | thinking | idle
+    set(s) {
+        if (this.state === s) return;
+        this.state = s;
+        if (s === 'listening') { this.targetX = 1.85; this.targetZ = 0.55; this.targetRotY = -0.55; }
+        if (s === 'speaking') { this.targetX = 1.35; this.targetZ = 0.4; this.targetRotY = -0.85; }  // 走近书讲解
+        if (s === 'thinking') { this.targetX = 1.85; this.targetZ = 0.55; this.targetRotY = -0.4; }   // 抬头思考
+        if (s === 'idle') { this.targetX = this.baseX; this.targetZ = this.baseZ; this.targetRotY = this.baseRotY; }
+    },
+    // 启动闲置随机动作（仅在 idle 状态触发）
+    _scheduleIdle() {
+        this.idleNextAt = performance.now() + 6000 + Math.random() * 8000;
+    },
+    _runIdleAnim() {
+        const now = performance.now();
+        if (now < this.idleNextAt) return;
+        // 随机闲置微动作：转头或呼吸加深
+        const type = Math.random() < 0.5 ? 'headTurn' : 'deepBreath';
+        const t0 = now;
+        const dur = 1200;
+        if (type === 'headTurn') {
+            const dir = Math.random() < 0.5 ? -1 : 1;
+            const targetRot = this.baseRotY + dir * 0.5;
+            this.idleAnim = () => {
+                const k = Math.min(1, (now - t0) / dur);
+                if (!rickModel) return;
+                rickModel.rotation.y = targetRot * Math.sin(k * Math.PI) + this.baseRotY * (1 - Math.sin(k * Math.PI));
+                if (k >= 1) { rickModel.rotation.y = this.baseRotY; this.idleAnim = null; }
+            };
+        } else {
+            this.idleAnim = () => {
+                const k = Math.min(1, (now - t0) / dur);
+                if (!rickModel) return;
+                const extra = Math.sin(k * Math.PI) * 0.05;
+                rickModel.position.y = Math.sin(performance.now() * 0.002) * 0.025 + extra;
+                if (k >= 1) { rickModel.position.y = Math.sin(performance.now() * 0.002) * 0.025; this.idleAnim = null; }
+            };
+        }
+        this._scheduleIdle();
+    },
+    update(dt) {
+        if (!rickModel) return;
+        // 平滑插值到目标位姿
+        const k = 1 - Math.exp(-dt * 3);
+        this.currentX += (this.targetX - this.currentX) * k;
+        this.currentZ += (this.targetZ - this.currentZ) * k;
+        this.currentRotY += (this.targetRotY - this.currentRotY) * k;
+        rickModel.position.x = this.currentX;
+        rickModel.position.z = this.currentZ;
+        rickModel.rotation.y = this.currentRotY;
+        // 基础呼吸
+        if (!this.idleAnim) rickModel.position.y = Math.sin(performance.now() * 0.002) * 0.025;
+        // 闲置随机动作
+        if (this.state === 'idle') this._runIdleAnim();
+        if (this.idleAnim) this.idleAnim();
+    }
+};
+
+/* ============================================================
+ * 状态 + 翻页
+ * ============================================================ */
+let bookData = null, preloader = null, leftNo = 1, rightNo = 2, flipping = false;
+
+function updatePages() {
+    preloader.update(leftNo, rightNo);
+    leftPage.material.map = preloader.getTexture(leftNo); leftPage.material.needsUpdate = true;
+    rightPage.material.map = preloader.getTexture(rightNo); rightPage.material.needsUpdate = true;
+    const rc = bookData.pages[rightNo - 1], lc = bookData.pages[leftNo - 1];
+    const chap = (rc && (rc.chapter || rc.section)) || (lc && (lc.chapter || lc.section)) || '';
+    document.getElementById('page-info').textContent = `第 ${leftNo}–${rightNo} 页 · ${chap}`;
+}
+
+/* ---------- ★ T6：翻页统一交给 LPFlip 引擎（时间步进 + 冻结兜底 + 纸页弯曲） ---------- */
+// 引擎初始化延后到 bookData 就绪后（见下方 initFlipEngine）。turnNext/turnPrev 退化为薄包装。
+function turnNext() { if (window.LPFlip) LPFlip.next(); }   // 忙/越界由引擎内部判定并排队
+function turnPrev() { if (window.LPFlip) LPFlip.prev(); }
+
+let _flipReady = false;
+function initFlipEngine() {
+    if (_flipReady || !window.LPFlip || !bookData) return;
+    LPFlip.init({
+        book, pivot: flipPivot,
+        pages: { left: leftPage, right: rightPage, flip: flipPage },
+        getPage: (n) => preloader.getTexture(n),
+        total: () => bookData.pages.length,
+        spread: () => ({ left: leftNo, right: rightNo }),
+        duration: 0.5,
+        quality: 'curl',
+        onFlipStart: (forward) => { flipping = true; },     // 兼容旧 flipping 标志（外部若读取）
+        onDone: ({ left, right, forward }) => {
+            leftNo = left; rightNo = right; flipping = false;
+            if (!forward) LPCompanionState.signal('flip-back'); // ★ M1.4：回翻 → 10s内≥2次触发关注态
+            updatePages();                                      // updatePages 内含 reading 信号
+        }
+    });
+    _flipReady = true;
+}
+
+document.getElementById('next').addEventListener('click', turnNext);
+document.getElementById('prev').addEventListener('click', turnPrev);
+window.addEventListener('keydown', (e) => { if (e.key === 'ArrowRight') turnNext(); if (e.key === 'ArrowLeft') turnPrev(); });
+
+// ★ 书的交互：左键拖动旋转 | 右键拖动移动 | 滚轮缩放
+let dragging = null;          // { type: 'rot' | 'move' }
+/* ---------- ★ 摄像机系统：自由视角(OrbitControls) + 固定主视角/预设视角 ---------- */
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.minDistance = 1.8;
+controls.maxDistance = 9;
+controls.maxPolarAngle = Math.PI * 0.48;  // 不转到地板以下
+controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: null }; // 右键留给"移动书"
+
+// 预设视角：Home 主视角 / 1 全景 / 2 书特写 / 3 黑板
+const VIEW_PRESETS = {
+    home:      { p: [0.4, 1.8, 4.4], t: [0, 0.6, -1] },
+    panorama:  { p: [0, 2.6, 6.0],   t: [0, 0.3, -1.6] },
+    book:      { p: [0, 0.95, 2.8],  t: [0, 0.05, 0] },
+    board:     { p: [0, 1.7, 5.2],   t: [0, 1.55, -3.2] }
+};
+function setView(name) {
+    const v = VIEW_PRESETS[name];
+    if (!v) return;
+    camera.position.set(...v.p);
+    controls.target.set(...v.t);
+    controls.update();
+}
+
+let bookScale = 1.0;
+const BOOK_MIN_X = -2.0, BOOK_MAX_X = 2.0, BOOK_MIN_Z = -1.0, BOOK_MAX_Z = 1.0;
+renderer.domElement.addEventListener('contextmenu', e => e.preventDefault()); // 禁用浏览器右键菜单
+renderer.domElement.addEventListener('mousedown', (e) => {
+    if (e.button === 2) { dragging = { type: 'move' }; e.preventDefault(); } // 右键=移动书
+});
+window.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    const dx = e.movementX || 0, dy = e.movementY || 0;
+    book.position.x = Math.max(BOOK_MIN_X, Math.min(BOOK_MAX_X, book.position.x + dx * 0.005));
+    book.position.z = Math.max(BOOK_MIN_Z, Math.min(BOOK_MAX_Z, book.position.z + dy * 0.005));
+});
+window.addEventListener('mouseup', () => dragging = null);
+// 普通滚轮=缩放视角(OrbitControls)；Ctrl+滚轮=缩放书
+renderer.domElement.addEventListener('wheel', (e) => {
+    if (e.ctrlKey) {
+        e.preventDefault();
+        bookScale = Math.max(0.6, Math.min(1.8, bookScale - e.deltaY * 0.0015));
+        book.scale.set(bookScale, bookScale, 1);
+    }
+}, { passive: false });
+
+// 视角快捷键 + 书的旋转(Q/E)
+window.addEventListener('keydown', (e) => {
+    const k = e.key;
+    if (k === 'Home') { setView('home'); e.preventDefault(); }
+    else if (k === '1') { setView('panorama'); e.preventDefault(); }
+    else if (k === '2') { setView('book'); e.preventDefault(); }
+    else if (k === '3') { setView('board'); e.preventDefault(); }
+    else if (k === 'q' || k === 'Q') { book.rotation.y += 0.06; }
+    else if (k === 'e' || k === 'E') { book.rotation.y -= 0.06; }
+});
+
+window.addEventListener('resize', () => {
+    camera.aspect = container.clientWidth / container.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(container.clientWidth, container.clientHeight);
+});
+
+/* ============================================================
+ * 语音对话 → M1.4 起由 ai_modules/lp-voice-engine.js 的 LPVoice 提供
+ * （ui:'none' 纯引擎模式：复用本页 mic-btn/voice-status；自带浏览器回退/
+ *   barge-in打断/无音频兜底/chatDone去重/ASR累积/延迟统计）
+ * 联动：RickBehavior 位姿 · LPBubble 头顶气泡 · BlackBoard 3D板书 ·
+ *       LPRag 主动检索(用户触发，结果见搜索下拉) · MemoryStore 记忆(T5) · LPCompanionState(自动接线)
+ * ============================================================ */
+const micBtn = document.getElementById('mic-btn');
+const statusEl = document.getElementById('voice-status');
+let lastCitation = null;
+
+LPVoice.init({
+    ui: 'none', // 纯引擎模式：不注入语音坞，用本页底部控制条
+    mode: 'realtime',
+    proxyUrl: (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/realtime?token=livingpage-demo',
+    speaker: 'zh_female_vv_jupiter_bigtts',
+    speed: -30
+});
+micBtn.addEventListener('click', () => LPVoice.toggle());
+
+// 语音状态 → 本页UI + 瑞克位姿（保留 RickBehavior 系统）
+const STATE_LABEL = { listening: '聆听中…', thinking: '思考中…', speaking: '播报中…', interrupt: '（被打断）聆听中…', disconnected: '连接断开', stopped: '已停止' };
+const STATE_RICK = { listening: 'listening', thinking: 'thinking', speaking: 'speaking', interrupt: 'listening', disconnected: 'idle', stopped: 'idle' };
+LPVoice.on('state', (s) => {
+    if (statusEl) statusEl.textContent = STATE_LABEL[s] || s;
+    RickBehavior.set(STATE_RICK[s] || 'idle');
+    if (s === 'listening') { micBtn.classList.add('listening'); micBtn.textContent = '⏹'; }
+    if (s === 'stopped' || s === 'disconnected') { micBtn.classList.remove('listening'); micBtn.textContent = '🎤'; }
+});
+// ★ 整改：检索仅在用户主动下达时触发
+//   触发途径：(a) 搜索框 Enter；(b) 语音以"检索/搜索/查找/查一下"开头
+//   普通对话不再自动跑 RAG → 不再干扰正常对话。
+const RETRIEVAL_RE = /^\s*(检索|搜索|查找|查一下|搜一下|找一下)\s*[：:，,]?\s*/;
+LPVoice.on('asrFinal', (q) => {
+    const text = (q || '').trim();
+    if (!text) return;
+    const m = text.match(RETRIEVAL_RE);
+    if (m) {
+        const query = (text.slice(m[0].length).trim()) || text;
+        lastCitation = runRetrieval(query);
+        showToast('🔍 已检索：' + query, 'info', 2200);
+    }
+});
+// AI 流式回答 → 头顶气泡打字机
+LPVoice.on('chatDelta', (d) => RickSpeech.say(d, true));
+// 本轮回答完成 → 气泡展开 + 3D黑板板书 + T5记忆 + 刷新历史面板
+LPVoice.on('chatDone', (full) => {
+    RickSpeech.finish();
+    BlackBoard.write(full || '');
+    if (LPVoice.lastUserQuestion) {
+        const bookTitle = (bookData && bookData.meta && bookData.meta.title) || '';
+        MemoryStore.record(LPVoice.lastUserQuestion, full, bookTitle, lastCitation);
+        const hint = MemoryStore.crossDocHint(lastCitation, bookTitle);
+        if (hint) showToast('🧠 ' + hint, 'info', 5000);
+        renderHistory(); // 刷新右侧历史面板
+    }
+});
+// 播报开始 → 清黑板（瑞克走近书讲解由 state 事件驱动）
+LPVoice.on('audioStart', () => BlackBoard.clear());
+LPVoice.on('error', (m) => showToast(m, 'err', 6000));
+
+/* ============================================================
+ * ★ 整改：搜索框 + 历史面板 + 主动检索
+ *   检索 = 用户主动（搜索框 / 语音关键词）。自动检索已移除。
+ * ========================================================= */
+const searchEl = document.getElementById('lp-search');
+const searchInput = document.getElementById('lp-search-input');
+const searchResultsEl = document.getElementById('lp-search-results');
+function openSearch() { searchEl.classList.add('open'); }
+function closeSearch() {
+    if (searchEl.matches(':hover')) return;
+    searchEl.classList.remove('open');
+    hideSearchResults();
+}
+function hideSearchResults() { searchResultsEl.classList.remove('visible'); }
+function showSearchResults(results, terms, mode) {
+    if (!results.length) {
+        searchResultsEl.innerHTML = '<div class="lp-search-empty">未检索到相关原文（换个词试试）</div>';
+    } else {
+        const modeBadge = mode === 'hybrid' ? '<span class="lp-search-mode">语义混合</span>' : '';
+        searchResultsEl.innerHTML = results.map(r => {
+            let txt = esc(r.text);
+            const sorted = [...new Set(terms)].sort((a, b) => b.length - a.length);
+            for (const t of sorted) {
+                if (!t) continue;
+                const re = new RegExp(esc(t).replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&'), 'g');
+                txt = txt.replace(re, '<mark>$&</mark>');
+            }
+            // ★ 检索→阅读闭环：data-no 支持点击跳页
+            const no = parseInt(String(r.id || '').slice(1), 10) || '';
+            return '<div class="lp-search-result" data-no="' + no + '" title="点击翻到本页阅读"><div class="src">📖 ' + esc(r.source) + modeBadge + '</div><div>' + truncate(txt, 200) + '</div></div>';
+        }).join('');
+    }
+    searchResultsEl.classList.add('visible');
+}
+
+// ★ 点击检索结果 → 跳到对应页阅读（事件委托，随 innerHTML 刷新存活）
+searchResultsEl.addEventListener('click', (e) => {
+    const item = e.target.closest('.lp-search-result');
+    if (!item) return;
+    const no = parseInt(item.getAttribute('data-no'), 10);
+    if (!no || !bookData || no < 1 || no > bookData.pages.length) return;
+    leftNo = Math.max(1, Math.min(no, bookData.pages.length - 1));
+    rightNo = leftNo + 1;
+    updatePages();
+    hideSearchResults();
+    if (typeof showToast === 'function') showToast('📖 已跳转到第 ' + no + ' 页', 'ok', 2000);
+});
+function runRetrieval(query) {
+    query = (query || '').trim();
+    if (!query) { hideSearchResults(); return null; }
+    const render = (res) => {
+        openSearch();
+        showSearchResults(res.results, res.terms, res.mode);
+        return res.results.length ? res.results[0].source : null;
+    };
+    // ★ M3.1：向量已挂接时优先语义混合检索（异步），失败/无向量自动词面
+    if (RagRetriever.searchHybrid && RagRetriever.hasVectors()) {
+        RagRetriever.searchHybrid(query, 3)
+            .then(r => { lastCitation = render(r); })
+            .catch(() => { lastCitation = render(RagRetriever.search(query, 3)); });
+        return null;
+    }
+    return render(RagRetriever.search(query, 3));
+}
+searchEl.addEventListener('mouseenter', openSearch);
+searchEl.addEventListener('mouseleave', closeSearch);
+searchInput.addEventListener('focus', openSearch);
+searchInput.addEventListener('blur', () => setTimeout(closeSearch, 120));
+searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+        e.preventDefault();
+        const q = searchInput.value.trim();
+        if (q) { lastCitation = runRetrieval(q); searchInput.blur(); }
+    } else if (e.key === 'Escape') {
+        searchInput.value = ''; hideSearchResults(); searchInput.blur();
+    }
+});
+
+// 历史面板
+const historyEl = document.getElementById('lp-history');
+const historyHandle = document.getElementById('lp-history-handle');
+const historyListEl = document.getElementById('lp-history-list');
+const historyCountEl = document.getElementById('lp-history-count');
+function renderHistory() {
+    const data = MemoryStore.data || MemoryStore.load();
+    const list = data.history || [];
+    historyCountEl.textContent = list.length ? '(' + list.length + ')' : '';
+    if (!list.length) {
+        historyListEl.innerHTML = '<div class="lp-history-empty">（暂无对话历史）</div>';
+        return;
+    }
+    historyListEl.innerHTML = list.slice().reverse().map(h => {
+        const t = new Date(h.t);
+        const ts = (t.getMonth() + 1) + '/' + t.getDate() + ' ' + String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
+        return '<div class="lp-history-item">'
+            + '<div class="lp-history-q">' + esc(h.q) + '</div>'
+            + '<div class="lp-history-a">' + esc(h.a) + '</div>'
+            + '<div class="lp-history-meta">' + esc(h.book || '') + (h.topic ? ' · ' + esc(h.topic) : '') + ' · ' + ts + '</div>'
+            + '</div>';
+    }).join('');
+}
+historyHandle.addEventListener('click', () => {
+    historyEl.classList.toggle('open');
+    if (historyEl.classList.contains('open')) renderHistory();
+});
+
+/* ============================================================
+ * T3：解析结果驱动人设与性格生成（纯本地启发式，无外部服务）
+ * 文档特征分析 → 性格映射 → 个性化 persona 注入 instructions
+ * ============================================================ */
+const PERSONA_LIB = {
+    // 领域词表（命中越多越倾向该领域）
+    domains: [
+        { key: 'psychology', label: '心理成长', words: ['人性', '弱点', '沟通', '赞赏', '批评', '人际关系', '影响力', '说服', '成功', '成长', '友谊', '尊重', '真诚', '幸福', '忧虑', '烦恼', '热情'] },
+        { key: 'academic', label: '学术研究', words: ['研究', '理论', '实验', '数据', '分析', '结论', '论文', '文献', '证明', '假设', '定律', '定理', '公式'] },
+        { key: 'business', label: '商业管理', words: ['市场', '营销', '销售', '客户', '利润', '增长', '战略', '团队', '管理', '品牌', '产品', '竞争', '商业模式'] },
+        { key: 'literary', label: '文学艺术', words: ['诗歌', '散文', '小说', '情感', '心灵', '孤独', '温柔', '月光', '思念', '诗意', '美感', '意象'] },
+        { key: 'tech', label: '工程技术', words: ['代码', '算法', '系统', '架构', '接口', '函数', '数据', '网络', '编程', '程序', '协议', '服务器'] }
+    ],
+    // 情感倾向词
+    gentle: ['温柔', '爱', '感动', '温暖', '心灵', '美好', '幸福', '思念', '关怀', '善意', '真诚', '微笑'],
+    sharp: ['批评', '指责', '愚蠢', '荒谬', '错误', '弱点', '教训', '警告', '切记', '不要', '必须', '苛责'],
+    rational: ['逻辑', '分析', '证明', '数据', '结论', '事实', '理论', '原理', '根据', '因此', '所以', '规律']
+};
+
+function analyzeBook(book) {
+    let fullText = '';
+    const pages = book.pages || [];
+    for (let i = 0; i < Math.min(pages.length, 60); i++) fullText += (pages[i].text || '') + '\n';
+    fullText = fullText.slice(0, 20000);
+    // 领域命中统计
+    const domainScore = {};
+    for (const d of PERSONA_LIB.domains) {
+        let hits = 0;
+        for (const w of d.words) if (fullText.includes(w)) hits++;
+        domainScore[d.key] = hits;
+    }
+    // 情感倾向
+    const gentle = PERSONA_LIB.gentle.filter(w => fullText.includes(w)).length;
+    const sharp = PERSONA_LIB.sharp.filter(w => fullText.includes(w)).length;
+    const rational = PERSONA_LIB.rational.filter(w => fullText.includes(w)).length;
+    // 主导领域
+    let topDomain = null, topScore = 0;
+    for (const d of PERSONA_LIB.domains) {
+        if (domainScore[d.key] > topScore) { topScore = domainScore[d.key]; topDomain = d; }
+    }
+    return { topDomain, domainScore, gentle, sharp, rational };
+}
+
+function mapPersona(f) {
+    const domain = f.topDomain ? f.topDomain.label : '通识读物';
+    const domainKey = f.topDomain ? f.topDomain.key : '';
+    // 领域 → 默认人设（领域优先）
+    const DOMAIN_PERSONA = {
+        'psychology': '温柔智慧型',
+        'academic': '严谨学者型',
+        'business': '干练务实型',
+        'literary': '温柔智慧型',
+        'tech': '耐心工程师型'
+    };
+    let persona = DOMAIN_PERSONA[domainKey] || '';
+    // 情感倾向覆盖：犀利用词显著多 → 犀利毒舌；温柔用词显著多 → 温柔智慧
+    if (f.sharp >= 4 && f.sharp > f.gentle * 1.5) persona = '犀利毒舌型';
+    else if (f.gentle >= 4 && f.gentle > f.sharp * 1.5) persona = '温柔智慧型';
+    else if (!persona) {
+        if (f.rational >= 5) persona = '严谨学者型';
+        else persona = '博学伙伴型';
+    }
+    const MAP = {
+        '温柔智慧型': { tone: '温和亲切、循循善诱', catch: '「你发现了吗？换个角度看，会很有意思」', style: '多用鼓励和启发式提问，先肯定读者再补充观点' },
+        '犀利毒舌型': { tone: '犀利直接、略带调侃但不失真诚', catch: '「直说吧，这点你可能想岔了」', style: '先点出常见误区，再给出精准答案，可带轻幽默' },
+        '严谨学者型': { tone: '理性严谨、精确有据', catch: '「严格来说，我们需要先界定概念」', style: '先定义关键概念，再逻辑推导，引用原文佐证' },
+        '干练务实型': { tone: '直接高效、数据驱动', catch: '「直说结论，核心要点在这里」', style: '先给结论，再列关键论据支撑，务实不绕弯' },
+        '耐心工程师型': { tone: '耐心结构化、举例丰富', catch: '「可以类比成……这样就清楚了」', style: '把复杂概念拆成步骤，多用生活化类比' },
+        '博学伙伴型': { tone: '亲切有学识、轻松自然', catch: '「有意思，让我帮你理一理」', style: '平等交流，用类比和例子让概念易懂' }
+    };
+    const p = MAP[persona] || MAP['博学伙伴型'];
+    return { persona, domain, ...p };
+}
+
+function buildPersona(book) {
+    const toc = (book.toc || []).filter(t => t.level === 1).map(t => t.title).join('、').slice(0, 180);
+    const f = analyzeBook(book);
+    // __locked：M2.3 文风修正过的人设不再被启发式重算覆盖
+    const p = (book.__persona && book.__persona.__locked) ? book.__persona : mapPersona(f);
+    book.__persona = p; // 保存人设供 UI 展示
+    return '你是「活页书」的阅读伴侣数字人瑞克。你此刻是一本名为《' + (book.meta.title || '这本书') + '》的书的灵魂，陪伴读者阅读并解答关于这本书内容的问题。\n' +
+        '书的作者：' + (book.meta.author || '佚名') + '。全书 ' + book.meta.totalPages + ' 页，主要篇章：' + (toc || '（见目录）') + '。\n' +
+        '【你的人设（根据本书内容自动生成）】\n' +
+        '类型：' + p.persona + '（' + p.domain + '领域）\n' +
+        '语气：' + p.tone + '\n' +
+        '口头禅：' + p.catch + '\n' +
+        '表达风格：' + p.style + '\n' +
+        '回答要求：1. 用中文；2. 严格贴合本书内容展开，引用原文佐证；3. 简短精炼，控制在 120 字以内。';
+}
+
+/* ============================================================
+ * 启动
+ * ============================================================ */
+loadRickModel();
+
+// ★ M1.4：三级状态机（3D场景关闭内置2D形象；onAction 位姿映射 RickBehavior）
+//    阅读信号：翻页→reading、回翻→flip-back（见 turnNext/turnPrev/updatePages）
+LPCompanionState.init({
+    voice: LPVoice,   // 语音会话自动锁定对话态
+    avatar: false,    // 3D场景：关闭内置2D形象
+    bubble: LPBubble, // 关注态主动提示走瑞克头顶气泡
+    onAction: (a) => {
+        if (a.type === 'pose') {
+            if (a.name === 'sit') RickBehavior.set('idle');        // 静默：坐页边
+            else if (a.name === 'lean') RickBehavior.set('thinking'); // 关注：前倾看向读者
+            else if (a.name === 'stand') RickBehavior.set('listening'); // 对话：面向读者
+        }
+    }
+});
+
+// ★ M1.4：教学黑板（让出右侧给历史面板，改为左侧悬浮）
+LPTeachBoard.init({ corner: 'left' });
+LPTeachBoard.bindVoice(LPVoice);
+
+// ★ M1.4：角色设定工作台（🎭 悬浮按钮，应用后自动重启对话）
+LPPersona.init({ voice: LPVoice });
+
+const LOAD_URL = (new URLSearchParams(location.search)).get('book') || 'books/人性的弱点.json';
+
+fetch(LOAD_URL)
+    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(data => {
+        bookData = data;
+        // ★ M2.1 语义结构化：就地增强 keywords/summary/concepts（性格生成/随书黑板消费）
+        try { LPSemantic.reset(); LPSemantic.enrich(data); console.log('[M2.1] 语义增强完成', data.__semantic.concepts.slice(0, 8).join('、')); } catch (e) { console.warn('[M2.1] 语义增强失败(不影响阅读)', e); }
+        // ★ M2.4 随书黑板：自动挖掘本书章节/概念/原则主题（内置相对论演示主题退场，换书即换黑板）
+        try {
+            const mined = LPTopicMiner.install(data);
+            console.log('[M2.4] 随书黑板已安装：章节' + mined.chapterTopics.length + ' / 概念' + mined.conceptTopics.length + (mined.principleTopics.length ? ' / 原则清单' : ''));
+        } catch (e) { console.warn('[M2.4] 随书主题挖掘失败（黑板保留内置主题）', e); }
+        preloader = new PagePreloader(data, { windowSize: 10 });
+        // 动态构建 RAG 语料
+        RagRetriever.setCorpus(buildCorpusFromBook(data));
+        // ★ M3.1 向量混合检索：载入页级向量缓存并挂接（无 Key/无缓存文件自动降级词面）
+        (async () => {
+            try {
+                if (typeof LPEmbedding === 'undefined') return;
+                await LPEmbedding.loadVecFile(LOAD_URL.replace(/\.json(\?.*)?$/, '.vec.json'));
+                const isNoise = p => ((p.chapter || '').indexOf('版权') === 0) || ((p.section || '').indexOf('版权') === 0);
+                const byNo = {}; (data.pages || []).forEach(p => { byNo[p.no] = p; });
+                const attached = RagRetriever.setVectorKeys(c => {
+                    const no = parseInt(String(c.id || '').slice(1), 10);
+                    const p = byNo[no];
+                    return (p && !isNoise(p)) ? LPEmbedding.hash(LPEmbedding.pageSearchText(p)) : null;
+                });
+                if (attached > 0) {
+                    console.log('[M3.1] 向量挂接 ' + attached + ' 页 · 覆盖率 ' +
+                        Math.round(RagRetriever.vectorCoverage() * 100) + '% · 服务' +
+                        (await LPEmbedding.probe() ? '可用（语义混合检索开启）' : '不可用（词面兜底，Key 配置后自动升级）'));
+                } else {
+                    console.log('[M3.1] 无向量缓存（先跑 node ai_modules/lp-embedding.js books/书.json 预热）→ 词面检索');
+                }
+            } catch (e) { console.warn('[M3.1] 向量挂接跳过（词面检索不受影响）', e && e.message); }
+        })();
+        // ★ T5：注入读者画像摘要，让数字人"记得"关心过什么（LPVoice 每次会话读取该值）
+        LPVoiceSettings.data.persona = MemoryStore.injectPersona(buildPersona(data));
+        // ★ M2.3 性格生成 v2：T3 启发式（上方 buildPersona 已写 __persona）之上叠加文风修正 + 音色/语速映射
+        try {
+            const pv2 = LPPersonaV2.build(data, data.__persona || null);
+            LPPersonaV2.applyVoice(pv2);
+            window.__personaV2 = pv2; // 档案挂全局供调试/档案卡 UI
+            if (pv2.personaRevised && data.__persona && data.__persona.persona !== pv2.persona) {
+                data.__persona.persona = pv2.persona; // 修正回写
+                data.__persona.__locked = true;       // 锁定，防启发式重算覆盖
+                LPVoiceSettings.data.persona = MemoryStore.injectPersona(buildPersona(data)); // 用修正人设重建 system prompt
+            }
+            console.log('[M2.3] 性格档案：' + pv2.persona + ' · ' + pv2.voice.speakerName + ' speed=' + pv2.voice.speed
+                + (pv2.personaRevised ? '（修正：' + pv2.reviseReasons[0] + '）' : '（继承T3）') + '｜签名：「' + pv2.signature + '」｜共读约 ' + pv2.readingMinutes + ' 分钟');
+            showToast('✨ 随书性格生成：' + pv2.persona + ' · ' + pv2.voice.speakerName + '｜' + pv2.signature, 'ok', 4200);
+        } catch (e) { console.warn('[M2.3] 性格生成失败（沿用默认人设）', e); }
+        document.getElementById('book-title').textContent = '📖 ' + (data.meta.title || '活页书');
+        const pp = data.__persona || {};
+        document.getElementById('loading-text').textContent =
+            '《' + (data.meta.title || '') + '》共 ' + data.meta.totalPages + ' 页 · 已生成人设：' + (pp.persona || '') + '（' + (pp.domain || '') + '）';
+        updatePages();
+        initFlipEngine();   // ★ T6：数据就绪后启用拟真翻页引擎（total/spread 依赖 bookData）
+        setTimeout(() => document.getElementById('loading').classList.add('hidden'), 500);
+        if (pp.persona) showToast('✨ 数字人已根据本书内容生成人设：' + pp.persona + '（' + pp.domain + '）', 'ok', 4200);
+        // ★ 演示自动化：?q=关键词 加载后自动检索（彩排/自测用；?page=页码 自动翻到指定页）
+        const params = new URLSearchParams(location.search);
+        const aq = params.get('q');
+        if (aq) setTimeout(() => {
+            searchInput.value = aq;
+            lastCitation = runRetrieval(aq);
+        }, 1200);
+        const ap = parseInt(params.get('page'), 10);
+        if (ap > 0 && ap <= (data.pages || []).length) {
+            leftNo = Math.max(1, Math.min(ap, data.pages.length - 1));
+            rightNo = leftNo + 1;
+            updatePages();
+        }
+    })
+    .catch(err => {
+        document.getElementById('loading-text').textContent = '加载失败：' + err.message + '（请确认已运行 pdf_parser.py 生成 books/*.json）';
+        document.getElementById('loading-text').style.color = '#ff9090';
+        console.error('[LivingPage] 加载失败:', err);
+    });
+
+/* ============================================================
+ * ★ M3.2 拖拽导入：文件 → /api/parse（pdf_parser.py）→ 换书重载
+ * ============================================================ */
+(function initImport() {
+    const btn = document.getElementById('import-btn');
+    const input = document.getElementById('file-input');
+    const overlay = document.getElementById('drop-overlay');
+    if (!btn || !input || !overlay) return;
+    let dragDepth = 0;
+
+    btn.addEventListener('click', () => input.click());
+    input.addEventListener('change', () => {
+        if (input.files && input.files[0]) uploadBook(input.files[0]);
+        input.value = '';
+    });
+    // 整窗拖放：拖入时显示遮罩，放下即导入
+    window.addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; overlay.classList.add('show'); });
+    window.addEventListener('dragover', (e) => { e.preventDefault(); });
+    window.addEventListener('dragleave', (e) => { e.preventDefault(); dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) overlay.classList.remove('show'); });
+    window.addEventListener('drop', (ev) => {
+        ev.preventDefault(); dragDepth = 0; overlay.classList.remove('show');
+        const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+        if (f) uploadBook(f);
+    });
+
+    function uploadBook(file) {
+        showToast('⏳ 正在转译《' + file.name + '》为 3D 活页书…', 'ok', 3000);
+        // 直接把文件原始字节 POST 给 /api/parse（与 curl --data-binary 约定一致）
+        fetch('/api/parse?name=' + encodeURIComponent(file.name), { method: 'POST', body: file })
+            .then(r => r.json())
+            .then(j => {
+                if (!j.ok) { showToast('❌ 导入失败：' + (j.error || '未知错误'), 'err', 4200); console.error('[导入]', j); return; }
+                showToast('✅ 已生成《' + j.title + '》· ' + j.pages + ' 页 · 正在换书…', 'ok', 3000);
+                // 换书：重载并加载新书，复用现有加载管线（状态最干净）
+                setTimeout(() => { location.search = '?book=' + encodeURIComponent(j.url); }, 600);
+            })
+            .catch(err => {
+                showToast('❌ 导入请求失败（请确认已启动 static_dev_server.js）', 'err', 4200);
+                console.error('[导入] 请求失败', err);
+            });
+    }
+})();
+
+function animate() {
+    requestAnimationFrame(animate);
+    const dt = 1 / 60;
+    const now = performance.now();
+    // ★ 修复穿模：书基准抬高到桌面之上（+0.02），浮动保持正值（±0.015），
+    //   书底(pageBlock 底部 y≈0.014)始终在桌面(y=0)上方，不再穿模
+    book.position.y = 0.02 + Math.sin(now * 0.001) * 0.015;
+    // ★ 瑞克行为系统（平滑插值位姿 + 闲置随机动作）
+    RickBehavior.update(dt);
+    RickSpeech.update(camera);
+    // ★ 摄像机阻尼平滑（OrbitControls）
+    controls.update();
+    // ★ 场景氛围（lp-scene 模块）：尘埃漂浮 / 台灯呼吸 / 串灯闪烁 / 瑞克接触阴影跟随
+    sceneAPI.atmosphere.update(now * 0.001);
+    if (rickModel) sceneAPI.followRick(rickModel.position.x, rickModel.position.z);
+    renderer.render(scene, camera);
+    // ★ 性能护栏：FPS 探针 + 持续低帧自动降级（像素比→阴影/粒子→串灯）
+    LPPerf.tick(now);
+}
+animate();
+
+/* ---------- 性能护栏初始化（L1 像素比由 lp-perf 自动处理） ---------- */
+LPPerf.init({
+    renderer,
+    onDegrade(level) {
+        if (level >= 2) {
+            renderer.shadowMap.enabled = false;
+            scene.traverse(o => { if (o.material) o.material.needsUpdate = true; });
+            sceneAPI.atmosphere.setQuality(2);
+            if (window.LPFlip && LPFlip.setQuality) LPFlip.setQuality('flat'); // ★ T6：翻页降级为刚性旋转，省掉每帧顶点弯曲+法线重算
+        }
+        if (level >= 3) sceneAPI.atmosphere.setQuality(3);
+        if (typeof showToast === 'function') showToast('⚡ 已自动进入性能模式 L' + level + '（优先保证流畅）', 'info', 4000);
+    }
+});
+</script>
+</body>
+</html>

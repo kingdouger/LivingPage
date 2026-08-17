@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>活页书 LivingPage · 3D 书页阅读器</title>
+<style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #0d1220; font-family: "Microsoft YaHei", "PingFang SC", sans-serif; }
+    #container { position: absolute; inset: 0; }
+    canvas { display: block; }
+
+    /* 顶部信息条 */
+    .topbar {
+        position: absolute; top: 18px; left: 50%; transform: translateX(-50%);
+        display: flex; align-items: baseline; gap: 18px; z-index: 10;
+        background: rgba(10,18,32,0.85); backdrop-filter: blur(10px);
+        border: 1px solid rgba(0,220,255,0.3); border-radius: 999px;
+        padding: 10px 22px; color: #d8f3ff; box-shadow: 0 6px 30px rgba(0,0,0,0.4);
+    }
+    #book-title { font-size: 16px; font-weight: bold; color: #00e5ff; letter-spacing: 1px; }
+    #page-info { font-size: 13px; color: #9ad; }
+
+    /* 底部控制条 */
+    .controls {
+        position: absolute; bottom: 26px; left: 50%; transform: translateX(-50%);
+        display: flex; align-items: center; gap: 14px; z-index: 10;
+    }
+    .controls button {
+        background: linear-gradient(135deg, #0a2a3a, #123a52); color: #d8f3ff;
+        border: 1px solid rgba(0,220,255,0.4); border-radius: 999px;
+        padding: 11px 22px; font-size: 14px; cursor: pointer; letter-spacing: 1px;
+        transition: all .15s;
+    }
+    .controls button:hover { background: linear-gradient(135deg, #0d3a52, #185a7a); box-shadow: 0 0 18px rgba(0,220,255,0.35); }
+    .controls button:active { transform: scale(0.96); }
+
+    /* 加载态 */
+    #loading {
+        position: absolute; inset: 0; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; z-index: 50;
+        background: #0d1220; color: #9ad; font-size: 15px; gap: 14px;
+    }
+    #loading.hidden { display: none; }
+    .spinner {
+        width: 40px; height: 40px; border-radius: 50%;
+        border: 3px solid rgba(0,220,255,0.2); border-top-color: #00e5ff;
+        animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .hint {
+        position: absolute; bottom: 88px; left: 50%; transform: translateX(-50%);
+        z-index: 10; color: #5a7a8a; font-size: 12px; pointer-events: none;
+    }
+</style>
+</head>
+<body>
+<div id="container"></div>
+
+<div class="topbar">
+    <span id="book-title">活页书</span>
+    <span id="page-info">加载中…</span>
+</div>
+
+<div class="controls">
+    <button id="prev">◀ 上一页</button>
+    <button id="next">下一页 ▶</button>
+</div>
+<div class="hint">🖱️ 拖拽旋转 · 滚轮缩放 · 点击书页左右翻页 · ←/→ 键盘翻页</div>
+
+<div id="loading">
+    <div class="spinner"></div>
+    <div id="loading-text">正在解析文档…</div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<!-- ★ T6：与 LivingPage 共用同一套拟真翻页引擎（时间步进 + RAF 冻结兜底 + 纸页弯曲） -->
+<script src="/ai_modules/lp-flip.js"></script>
+<script>
+/* ============================================================
+   活页书 LivingPage —— 3D 书页阅读器
+   ============================================================
+   链路：文档(PDF/Word/CSV) → pdf_parser.py 转译 JSON
+        → fetch 加载 → PagePreloader 滑动窗口预渲染
+        → CanvasTexture 贴到 3D 书页 → 翻页动画
+   ============================================================ */
+
+/* ----------------------------------------------------------
+ * PagePreloader —— 可复用「滑动窗口预渲染」模块
+ * ----------------------------------------------------------
+ * 设计目标（可复用可移植）：
+ *   (a) 实时预渲染约 10 页（一般情况下只能看到当前跨页的 2 页）
+ *   (b) 每翻一页，把新进入窗口的下一页渲染出来
+ *   (c) 窗口内缓存总数始终维持 ≈10 页，翻页时回收最远页、渲染新页
+ *
+ * 移植方法：只需替换 renderPage 实现 ——
+ *   本地：renderPage(page, no) → <canvas>（Canvas 2D 绘制，即本实现）
+ *   云端：renderPage(page, no) → 加载云端预渲染好的页图片/纹理
+ *         （如 fetch 云端图片 URL → ImageBitmap → THREE.Texture），
+ *          从而把渲染压力转移到云端，减少本地开销。窗口管理逻辑不变。
+ * ---------------------------------------------------------- */
+class PagePreloader {
+    constructor(book, opts = {}) {
+        this.book = book;                      // { pages: [{no, text, chapter, section, paragraphs}] }
+        this.windowSize = opts.windowSize || 10;   // 预渲染窗口大小（页）
+        this.renderPage = opts.renderPage || PagePreloader.defaultRender;
+        this.cache = new Map();                // no -> { texture, hit }
+        this.window = null;                    // { start, end }
+    }
+
+    // 默认本地渲染：一页文本 → Canvas
+    static defaultRender(page, no, book) {
+        return renderPageToCanvas(page, no, book);
+    }
+
+    _pageObj(no) { return this.book.pages[no - 1] || null; }
+
+    // 确保某页已渲染并返回其纹理（懒加载）
+    getTexture(no) {
+        let e = this.cache.get(no);
+        if (e) { e.hit = Date.now(); return e.texture; }
+        const page = this._pageObj(no);
+        if (!page) return null;
+        const canvas = this.renderPage(page, no, this.book);
+        const texture = new THREE.CanvasTexture(canvas);
+        texture.flipY = true;           // ★ Canvas 原点左上，Plane UV 左下；要 flipY=true 文字才正面朝上
+        texture.anisotropy = 4;
+        texture.encoding = THREE.sRGBEncoding;
+        this.cache.set(no, { texture, hit: Date.now() });
+        return texture;
+    }
+
+    // 翻页后调用：根据当前跨页 [leftPage, rightPage] 更新窗口，
+    // 渲染新进入窗口的页、回收离开窗口的页，保持总数 ≈ windowSize
+    update(leftPage, rightPage) {
+        const total = this.book.pages.length;
+        const start = Math.max(1, leftPage - Math.floor((this.windowSize - 2) / 2));
+        const end   = Math.min(total, rightPage + Math.ceil((this.windowSize - 2) / 2));
+        this.window = { start, end };
+        // (c) 回收窗口外的缓存纹理
+        for (const [no, v] of this.cache) {
+            if (no < start || no > end) { v.texture.dispose(); this.cache.delete(no); }
+        }
+        // (a)(b) 渲染窗口内所有页（新增页即时渲染，已有页保留）
+        for (let no = start; no <= end; no++) this.getTexture(no);
+        return this.window;
+    }
+
+    get cacheSize() { return this.cache.size; }
+}
+
+/* ----------------------------------------------------------
+ * 本地页渲染：把一页结构化文本绘制到 <canvas>
+ * （云端方案即替换此函数为「加载云端渲染图片」）
+ * ---------------------------------------------------------- */
+const PAGE_W = 720, PAGE_H = 1000;
+
+function renderPageToCanvas(page, no, book) {
+    const canvas = document.createElement('canvas');
+    canvas.width = PAGE_W; canvas.height = PAGE_H;
+    const ctx = canvas.getContext('2d');
+
+    // 纸面底色（米白仿纸）
+    ctx.fillStyle = '#f6efdd';
+    ctx.fillRect(0, 0, PAGE_W, PAGE_H);
+
+    // 纸张边缘阴影（拟真）
+    const edge = ctx.createLinearGradient(0, 0, PAGE_W, 0);
+    edge.addColorStop(0, 'rgba(120,100,70,0.10)');
+    edge.addColorStop(0.5, 'rgba(120,100,70,0)');
+    edge.addColorStop(1, 'rgba(120,100,70,0.10)');
+    ctx.fillStyle = edge;
+    ctx.fillRect(0, 0, PAGE_W, PAGE_H);
+
+    const marginX = 58, marginTop = 60, lineH = 26;
+    let y = marginTop;
+    ctx.fillStyle = '#3a3128';
+    ctx.textBaseline = 'alphabetic';
+
+    // 章节眉（章标题）
+    const chapter = (page.chapter || page.section || '');
+    if (chapter) {
+        ctx.fillStyle = '#8a6d3b';
+        ctx.font = '13px "Microsoft YaHei", serif';
+        ctx.fillText(chapter, marginX, y);
+        ctx.fillStyle = '#c9b896';
+        ctx.fillRect(marginX, y + 8, PAGE_W - marginX * 2, 1);
+        y += 34;
+    }
+
+    // 正文段落（自动换行 + 分页裁剪）
+    ctx.fillStyle = '#3a3128';
+    ctx.font = '16px "Microsoft YaHei", "SimSun", serif';
+    const paragraphs = page.paragraphs || [page.text || ''];
+    const maxW = PAGE_W - marginX * 2;
+    for (const para of paragraphs) {
+        const text = (para || '').trim();
+        if (!text) continue;
+        // 短段（标题）加粗，正文常规
+        ctx.font = (text.length <= 18 ? 'bold 17px' : '16px') + ' "Microsoft YaHei", "SimSun", serif';
+        // 自动换行
+        const lines = [];
+        let line = '';
+        for (const ch of text) {
+            if (ctx.measureText(line + ch).width > maxW) { lines.push(line); line = ch; }
+            else line += ch;
+        }
+        if (line) lines.push(line);
+        // 逐行绘制（超出页高则截断，下一部分在下一页——真实书籍即如此）
+        for (const ln of lines) {
+            if (y + lineH > PAGE_H - 50) break;   // 页底截断
+            ctx.fillText(ln, marginX, y + 16);
+            y += lineH;
+        }
+        y += 8; // 段间距
+        if (y + lineH > PAGE_H - 50) break;
+    }
+
+    // 页码页脚
+    ctx.fillStyle = '#8a8060';
+    ctx.font = '13px "Microsoft YaHei", serif';
+    ctx.fillText(String(no), PAGE_W / 2 - 8, PAGE_H - 26);
+
+    return canvas;
+}
+
+/* ============================================================
+ * 3D 书本场景
+ * ============================================================ */
+const container = document.getElementById('container');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0d1220);
+scene.fog = new THREE.Fog(0x0d1220, 6, 16);
+
+const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 100);
+camera.position.set(0, 0.4, 4.2);
+camera.lookAt(0, 0, 0);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(container.clientWidth, container.clientHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputEncoding = THREE.sRGBEncoding;
+container.appendChild(renderer.domElement);
+
+// 灯光
+scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+const key = new THREE.DirectionalLight(0xfff2e0, 1.0);
+key.position.set(2, 4, 3);
+key.castShadow = true;
+scene.add(key);
+const rim = new THREE.DirectionalLight(0x9adcff, 0.4);
+rim.position.set(-3, 1, -2);
+scene.add(rim);
+
+// 书本分组（书脊在原点，两页沿 x 展开）
+const book = new THREE.Group();
+scene.add(book);
+
+const PAGE3D_W = 1.06, PAGE3D_H = 1.5, THICK = 0.035;
+
+// 书底衬（硬壳 + 书脊）
+const coverGeo = new THREE.BoxGeometry(PAGE3D_W * 2 + 0.12, PAGE3D_H + 0.1, THICK);
+const coverMat = new THREE.MeshStandardMaterial({ color: 0x4a2f1b, roughness: 0.6 });
+const cover = new THREE.Mesh(coverGeo, coverMat);
+cover.position.set(0, -0.01, -THICK / 2 - 0.01); // ★ 封底移到书页后面（厚度沿 z，原默认 z=0 会遮挡 z=0 的书页）
+cover.castShadow = true;
+cover.receiveShadow = true;
+book.add(cover);
+
+// 左右页（挂在书脊两侧）
+const pageMat = () => new THREE.MeshStandardMaterial({
+    map: null, side: THREE.DoubleSide, roughness: 0.55, metalness: 0.0,
+});
+const leftPage = new THREE.Mesh(new THREE.PlaneGeometry(PAGE3D_W, PAGE3D_H), pageMat());
+leftPage.position.set(-PAGE3D_W / 2, 0.02, 0);
+leftPage.castShadow = true;
+book.add(leftPage);
+
+const rightPage = new THREE.Mesh(new THREE.PlaneGeometry(PAGE3D_W, PAGE3D_H), pageMat());
+rightPage.position.set(PAGE3D_W / 2, 0.02, 0);
+rightPage.castShadow = true;
+book.add(rightPage);
+
+// 翻页动画用的「翻转页」（绕书脊 pivot 旋转）
+const flipPivot = new THREE.Group();
+book.add(flipPivot);
+const flipPage = new THREE.Mesh(new THREE.PlaneGeometry(PAGE3D_W, PAGE3D_H), pageMat());
+flipPage.position.set(PAGE3D_W / 2, 0.04, 0);
+flipPivot.add(flipPage);
+flipPivot.visible = false;
+
+/* ============================================================
+ * 状态与翻页逻辑
+ * ============================================================ */
+let bookData = null;
+let preloader = null;
+let leftNo = 1, rightNo = 2;      // 当前跨页（1-based 页码）
+let flipping = false;
+
+function updatePages(animateFlip) {
+    // 滑动窗口预渲染更新（保持 ≈10 页）
+    preloader.update(leftNo, rightNo);
+    // 更新左右页纹理
+    leftPage.material.map = preloader.getTexture(leftNo);
+    leftPage.material.needsUpdate = true;
+    rightPage.material.map = preloader.getTexture(rightNo);
+    rightPage.material.needsUpdate = true;
+    // 页码信息
+    const lc = bookData.pages[leftNo - 1], rc = bookData.pages[rightNo - 1];
+    const chap = (rc && (rc.chapter || rc.section)) || (lc && (lc.chapter || lc.section)) || '';
+    document.getElementById('page-info').textContent =
+        `第 ${leftNo}–${rightNo} 页 · ${chap}`;
+    document.getElementById('page-info').title = `缓存窗口: ${preloader.window.start}–${preloader.window.end} (${preloader.cacheSize} 页)`;
+}
+
+/* ---------- ★ T6：翻页交给共用引擎 LPFlip（与 LivingPage 同一份实现） ----------
+ * 旧实现（t += 1/60 + RAF 递归）有两个缺陷，已由引擎根治：
+ *   ① 帧率耦合：低帧设备翻页变慢；
+ *   ② RAF 冻结（切后台标签）时 step 永不触发 → flipping 永久 true → 书彻底卡死。
+ * 引擎改为墙钟时间步进 + setTimeout 看门狗兜底，并新增纸页弯曲与连点排队。
+ */
+function turnNext() { if (window.LPFlip) LPFlip.next(); }   // 忙/越界由引擎判定并排队
+function turnPrev() { if (window.LPFlip) LPFlip.prev(); }
+
+let _flipReady = false;
+function initFlipEngine() {
+    if (_flipReady || !window.LPFlip || !bookData) return;
+    LPFlip.init({
+        book, pivot: flipPivot,
+        pages: { left: leftPage, right: rightPage, flip: flipPage },
+        getPage: (n) => preloader.getTexture(n),
+        total: () => bookData.pages.length,
+        spread: () => ({ left: leftNo, right: rightNo }),
+        duration: 0.5,
+        quality: 'curl',
+        onFlipStart: () => { flipping = true; },
+        onDone: ({ left, right }) => {
+            leftNo = left; rightNo = right; flipping = false;
+            updatePages();
+        }
+    });
+    _flipReady = true;
+}
+
+/* ============================================================
+ * 交互
+ * ============================================================ */
+document.getElementById('next').addEventListener('click', turnNext);
+document.getElementById('prev').addEventListener('click', turnPrev);
+window.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight') turnNext();
+    if (e.key === 'ArrowLeft') turnPrev();
+});
+
+// 鼠标拖拽旋转
+let dragging = false, px = 0, py = 0;
+renderer.domElement.addEventListener('mousedown', (e) => { dragging = true; px = e.clientX; py = e.clientY; });
+window.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    const dx = e.clientX - px, dy = e.clientY - py;
+    px = e.clientX; py = e.clientY;
+    book.rotation.y += dx * 0.006;
+    book.rotation.x = Math.max(-0.4, Math.min(0.4, book.rotation.x + dy * 0.004));
+});
+window.addEventListener('mouseup', () => { dragging = false; });
+renderer.domElement.addEventListener('wheel', (e) => {
+    camera.position.z = Math.max(2.2, Math.min(7, camera.position.z + e.deltaY * 0.004));
+});
+
+// 点击书页翻页（左半屏上一页，右半屏下一页）
+renderer.domElement.addEventListener('click', (e) => {
+    if (dragging) return;
+    if (e.clientX < window.innerWidth / 2) turnPrev();
+    else turnNext();
+});
+
+/* ============================================================
+ * 加载文档 JSON + 启动
+ * ============================================================ */
+window.addEventListener('resize', () => {
+    camera.aspect = container.clientWidth / container.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(container.clientWidth, container.clientHeight);
+});
+
+const LOAD_URL = (new URLSearchParams(location.search)).get('book') || 'books/人性的弱点.json';
+
+fetch(LOAD_URL)
+    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(data => {
+        bookData = data;
+        preloader = new PagePreloader(data, { windowSize: 10 });
+        document.getElementById('book-title').textContent = '📖 ' + (data.meta.title || '活页书');
+        document.getElementById('loading-text').textContent =
+            '《' + (data.meta.title || '') + '》共 ' + data.meta.totalPages + ' 页 · ' + data.meta.totalChunks + ' 段落';
+        // 初始跨页：第 1–2 页
+        updatePages();
+        initFlipEngine();   // ★ T6：数据就绪后启用拟真翻页引擎
+        setTimeout(() => document.getElementById('loading').classList.add('hidden'), 400);
+    })
+    .catch(err => {
+        document.getElementById('loading-text').textContent = '加载失败：' + err.message + '（请确认已运行 pdf_parser.py 生成 books/*.json，且通过 HTTP 服务访问）';
+        document.getElementById('loading-text').style.color = '#ff9090';
+        console.error('[BookReader] 加载失败:', err);
+    });
+
+// 渲染循环
+function animate() {
+    requestAnimationFrame(animate);
+    // 书本轻微悬浮
+    book.position.y = Math.sin(Date.now() * 0.001) * 0.02;
+    renderer.render(scene, camera);
+}
+animate();
+</script>
+</body>
+</html>

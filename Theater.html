@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>活页书 · 多文档群聊剧场</title>
+<style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #0a0e1a; font-family: "Microsoft YaHei", "PingFang SC", sans-serif; }
+    body::before { content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 0;
+        background: radial-gradient(ellipse at 50% 30%, rgba(30,40,80,0.35), transparent 60%),
+                    radial-gradient(ellipse at 50% 110%, rgba(60,30,50,0.25), transparent 55%); }
+
+    .topbar { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 10;
+        display: flex; align-items: baseline; gap: 14px;
+        background: rgba(10,18,32,0.85); backdrop-filter: blur(10px);
+        border: 1px solid rgba(0,220,255,0.3); border-radius: 999px;
+        padding: 10px 22px; color: #d8f3ff; box-shadow: 0 6px 30px rgba(0,0,0,0.4); }
+    .topbar b { color: #00e5ff; font-size: 16px; letter-spacing: 1px; }
+    .topbar span { font-size: 12.5px; color: #7a9ab0; }
+
+    /* 圆桌书架 */
+    .stage { position: fixed; top: 78px; left: 50%; transform: translateX(-50%); z-index: 10;
+        display: flex; gap: 14px; max-width: 92vw; overflow-x: auto; padding: 6px; }
+    .book-card { min-width: 168px; max-width: 200px; border-radius: 14px; padding: 12px 14px;
+        background: rgba(12,20,36,0.9); border: 1.5px solid var(--c, #4da6ff);
+        box-shadow: 0 0 18px color-mix(in srgb, var(--c, #4da6ff) 22%, transparent);
+        transition: transform .2s, box-shadow .2s; cursor: default; }
+    .book-card .t { font-size: 13.5px; font-weight: bold; color: #eef6ff; margin-bottom: 4px;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .book-card .p { font-size: 11px; color: #9ab4cc; line-height: 1.5; }
+    .book-card .p em { color: var(--c, #4da6ff); font-style: normal; }
+    .book-card.speaking { transform: translateY(-6px) scale(1.04);
+        box-shadow: 0 0 30px color-mix(in srgb, var(--c, #4da6ff) 55%, transparent); }
+    .book-card .rm { position: absolute; } /* 预留 */
+    .add-book { min-width: 64px; display: flex; align-items: center; justify-content: center;
+        border-radius: 14px; border: 1.5px dashed rgba(120,200,255,0.35); color: #7a9ab0;
+        font-size: 22px; cursor: pointer; background: rgba(12,20,36,0.6); }
+    .add-book:hover { color: #00e5ff; border-color: rgba(0,220,255,0.6); }
+
+    /* 对话流 */
+    .stream { position: fixed; top: 190px; bottom: 96px; left: 50%; transform: translateX(-50%);
+        width: min(860px, 94vw); z-index: 5; overflow-y: auto; padding: 10px 6px; scroll-behavior: smooth; }
+    .msg { margin: 10px 0; animation: up .25s ease; }
+    @keyframes up { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+    .msg.user { text-align: right; }
+    .msg.user .bubble { display: inline-block; background: linear-gradient(135deg, #0d3a52, #185a7a);
+        border: 1px solid rgba(0,220,255,0.4); color: #d8f3ff; border-radius: 14px 14px 3px 14px; }
+    .msg .bubble { max-width: 78%; padding: 10px 14px; border-radius: 14px 14px 14px 3px;
+        background: rgba(12,20,36,0.92); border: 1.5px solid var(--c, #4da6ff);
+        color: #e8f2fa; font-size: 14px; line-height: 1.6; text-align: left; }
+    .msg .who { font-size: 11px; color: var(--c, #4da6ff); margin-bottom: 3px; letter-spacing: .5px; }
+    .msg.user .who { color: #7fd0e8; }
+    .msg .cite { font-size: 11px; color: #7fd0e8; font-style: italic; margin-top: 5px; }
+    .msg .tag { display: inline-block; font-size: 10px; color: #8fa8b8; border: 1px solid rgba(140,168,184,0.35);
+        border-radius: 6px; padding: 0 5px; margin-left: 6px; vertical-align: middle; }
+    .badge { width: fit-content; margin: 2px auto; font-size: 11.5px; letter-spacing: 1px;
+        padding: 3px 12px; border-radius: 999px; }
+    .badge.conflict { color: #ffb0a0; border: 1px solid rgba(255,120,100,0.45); background: rgba(60,18,18,0.5); }
+    .badge.agree { color: #a0ffcc; border: 1px solid rgba(0,255,170,0.4); background: rgba(10,40,28,0.5); }
+    .badge.neutral { color: #a8b8c8; border: 1px solid rgba(150,170,190,0.35); background: rgba(24,32,44,0.5); }
+    .typing { color: #7a9ab0; font-size: 12.5px; text-align: center; margin: 8px 0; }
+    .typing i { display: inline-block; animation: blink 1s infinite; font-style: normal; }
+    .typing i:nth-child(2) { animation-delay: .2s; } .typing i:nth-child(3) { animation-delay: .4s; }
+    @keyframes blink { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+
+    /* 圆桌直播字幕（AI 流式输出实时上屏） */
+    .live-box { display: none; width: fit-content; max-width: 86%; margin: 10px auto;
+        background: rgba(8,16,30,0.92); border: 1px solid rgba(0,220,255,0.3); border-radius: 12px;
+        padding: 10px 16px; font-size: 13.5px; line-height: 1.7; color: #bfe8ff; white-space: pre-wrap; }
+    .live-box.visible { display: block; }
+    .live-box .lb-title { font-size: 11px; color: #00e5ff; letter-spacing: 1px; margin-bottom: 4px; }
+    .live-box .cur-book { color: #ffd166; }
+
+    /* 分声重播按钮 */
+    #replay-btn { display: none; position: fixed; right: 18px; bottom: 120px; z-index: 11;
+        padding: 10px 16px; border-radius: 999px; cursor: pointer; font-size: 13px; letter-spacing: 1px;
+        background: linear-gradient(135deg, #123028, #1a4a3a); color: #a0ffcc;
+        border: 1px solid rgba(0,255,170,0.45); box-shadow: 0 0 16px rgba(0,255,170,0.2); }
+    #replay-btn:hover { filter: brightness(1.2); }
+    #replay-btn.playing { background: linear-gradient(135deg, #4a2020, #6a2a2a); color: #ffb0b0; border-color: rgba(255,120,100,0.5); }
+
+    /* 底部输入 */
+    .controls { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); z-index: 10;
+        display: flex; gap: 10px; width: min(860px, 94vw); }
+    .controls input { flex: 1; padding: 12px 16px; border-radius: 999px; font-size: 14px;
+        background: rgba(10,22,38,0.9); border: 1px solid rgba(0,220,255,0.35); color: #e8f2fa; outline: none; }
+    .controls input:focus { border-color: rgba(0,220,255,0.7); box-shadow: 0 0 16px rgba(0,220,255,0.2); }
+    .controls button { padding: 11px 20px; border-radius: 999px; font-size: 14px; cursor: pointer;
+        background: linear-gradient(135deg, #0a2a3a, #123a52); color: #d8f3ff;
+        border: 1px solid rgba(0,220,255,0.4); letter-spacing: 1px; }
+    .controls button:hover { box-shadow: 0 0 18px rgba(0,220,255,0.35); }
+    #mic-btn.listening { background: linear-gradient(135deg, #5a1a1a, #8a2a2a); border-color: rgba(255,120,120,0.6); }
+    #voice-status { position: fixed; bottom: 64px; left: 50%; transform: translateX(-50%);
+        font-size: 12px; color: #7a9ab0; z-index: 10; }
+    .hint { position: fixed; bottom: 88px; left: 50%; transform: translateX(-50%);
+        font-size: 11.5px; color: #56718a; z-index: 9; }
+</style>
+</head>
+<body>
+<div class="topbar"><b>🎭 多文档群聊剧场</b><span>LivingPage Theater · 多本书围炉共答一个问���</span></div>
+
+<div class="stage" id="stage"></div>
+
+<div class="stream" id="stream">
+    <div class="typing" id="init-tip">正在邀请书们入席……</div>
+</div>
+
+<div class="hint">🎤 语音提问＝真实大模型圆桌 · 键盘提问＝本地 RAG 检索合成（气泡内标注）</div>
+<div id="voice-status">语音未开启</div>
+<div class="live-box" id="live-box"><div class="lb-title">📡 圆桌直播 · AI 依次发言中</div><div id="live-text"></div></div>
+<button id="replay-btn" title="用每本书自己的声音重播刚才的圆桌发言">🔊 分声重播</button>
+<div class="controls">
+    <input id="q-input" type="text" placeholder="问一个让几本书一起回答的问题，如：读书到底有什么用？" maxlength="120">
+    <button id="ask-btn">开 场</button>
+    <button id="mic-btn" title="语音圆桌（真实AI）">🎤</button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="/ai_modules/lp-teachboard.js"></script>
+<script src="/ai_modules/lp-voice-engine.js"></script>
+<!-- ★ M3.1(J)/M3.5(I)：语义增强（向量口径）+ Embedding 客户端 -->
+<script src="/ai_modules/lp-semantic.js"></script>
+<script src="/ai_modules/lp-embedding.js"></script>
+<script src="/ai_modules/lp-theater.js"></script>
+<script>
+/* ============================================================
+ * 多文档群聊剧场（T4）
+ * 双通道：语音圆桌（豆包实时LLM，按【书名】分段归属） + 文本提问（本地RAG合成）
+ * ============================================================ */
+const stage = document.getElementById('stage');
+const stream = document.getElementById('stream');
+const qInput = document.getElementById('q-input');
+const micBtn = document.getElementById('mic-btn');
+const statusEl = document.getElementById('voice-status');
+
+const BADGE_HTML = { conflict: '⚡ 观点冲突', agree: '⚭ 观点相近', neutral: '✎ 各抒己见' };
+const slotByTitle = {};
+let busy = false;
+
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+function addBookCard(slot) {
+    slotByTitle[slot.meta.title] = slot;
+    const card = document.createElement('div');
+    card.className = 'book-card';
+    card.style.setProperty('--c', slot.avatar.color);
+    card.innerHTML = '<div class="t">' + slot.avatar.emoji + ' ' + esc(slot.meta.title) + '</div>' +
+        '<div class="p"><em>' + esc(slot.persona.name) + '</em> · ' + esc(slot.persona.domain) + '领域<br>' + esc(slot.persona.tone) + '</div>';
+    card.title = slot.meta.title + '：' + slot.persona.name;
+    slot.el = card;
+    stage.appendChild(card);
+}
+
+function scrollBottom() { stream.scrollTop = stream.scrollHeight; }
+
+function addUserMsg(q) {
+    const d = document.createElement('div');
+    d.className = 'msg user';
+    d.innerHTML = '<div class="who">🧑 你</div><div class="bubble">' + esc(q) + '</div>';
+    stream.appendChild(d); scrollBottom();
+}
+
+function addBubble(b) {
+    const slot = slotByTitle[b.bookTitle];
+    const color = slot ? slot.avatar.color : '#8fa8b8';
+    if (slot && slot.el) slot.el.classList.add('speaking');
+    const d = document.createElement('div');
+    d.className = 'msg';
+    d.style.setProperty('--c', color);
+    d.innerHTML = '<div class="who">' + (slot ? slot.avatar.emoji : '📖') + ' ' + esc(b.bookTitle) +
+        (b.persona ? ' · ' + esc(b.persona) : '') + (b.local ? '<span class="tag">本地检索合成</span>' : '<span class="tag">AI 圆桌</span>') + '</div>' +
+        '<div class="bubble">' + esc(b.text) + '</div>' +
+        (b.cite ? '<div class="cite">📖 ' + esc(b.cite) + '</div>' : '');
+    stream.appendChild(d);
+    setTimeout(() => { if (slot && slot.el) slot.el.classList.remove('speaking'); }, 1800);
+    scrollBottom();
+}
+
+function addBadge(kind) {
+    if (!kind) return;
+    const d = document.createElement('div');
+    d.className = 'badge ' + kind;
+    d.textContent = BADGE_HTML[kind];
+    stream.appendChild(d); scrollBottom();
+}
+
+/* ---------- 初始化：两本默认书入席 ---------- */
+const DEFAULT_BOOKS = ['books/人性的弱点.json', 'books/启阅星程商业计划书.json'];
+LPTheater.warmupVoices();
+LPTheater.init({
+    books: DEFAULT_BOOKS,
+    onEvent(e) {
+        if (e.type === 'book-added') { addBookCard(e.book); refreshHostPersona(); }
+        if (e.type === 'book-removed') refreshHostPersona();
+        if (e.type === 'thinking') {
+            const tip = document.createElement('div');
+            tip.className = 'typing'; tip.id = 'thinking-tip';
+            tip.innerHTML = '书们翻页寻找答案 <i>·</i><i>·</i><i>·</i>';
+            stream.appendChild(tip); scrollBottom();
+        }
+        if (e.type === 'bubble') {
+            const tip = document.getElementById('thinking-tip');
+            if (tip) tip.remove();
+            if (e.badge) addBadge(e.badge);
+            addBubble(e.bubble);
+        }
+    }
+}).then(slots => {
+    document.getElementById('init-tip').textContent =
+        '✅ 已入席 ' + slots.filter(Boolean).length + ' 本书 · 输入问题或按 🎤 开场（语音=真实AI圆桌）';
+}).catch(err => {
+    document.getElementById('init-tip').textContent = '初始化失败：' + err.message;
+});
+
+/* 加书（books/*.json） */
+const addBtn = document.createElement('div');
+addBtn.className = 'add-book'; addBtn.title = '再加一本书（books/*.json）'; addBtn.textContent = '＋';
+addBtn.addEventListener('click', () => {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = '.json';
+    inp.onchange = () => {
+        const f = inp.files[0]; if (!f) return;
+        LPTheater.addBook(URL.createObjectURL(f)).catch(e => alert('加载失败：' + e.message));
+    };
+    inp.click();
+});
+stage.appendChild(addBtn);
+
+/* ---------- 文本提问（M3.5：真实 LLM 圆桌优先，不可用自动本地 RAG 合成） ---------- */
+function askText() {
+    const q = qInput.value.trim();
+    if (!q || busy) return;
+    busy = true; qInput.value = '';
+    addUserMsg(q);
+    LPTheater.stopReplay();
+    const finish = () => {
+        busy = false;
+        const rb = document.getElementById('replay-btn');
+        if (rb && (LPTheater.lastBubbles || []).length) rb.style.display = 'block';
+    };
+    LPTheater.askLive(q).then(bubbles => {
+        if (bubbles) { statusEl.textContent = '🤖 方舟 LLM 圆桌'; finish(); }
+        else return LPTheater.ask(q, { live: false }).then(finish);   // 无 Key/失败 → 本地合成
+    }).catch(() => LPTheater.ask(q, { live: false }).then(finish));
+}
+document.getElementById('ask-btn').addEventListener('click', askText);
+qInput.addEventListener('keydown', e => { if (e.key === 'Enter') askText(); });
+
+/* ★ 演示自动化：?q=问题 加载后自动开场（彩排/自测用；?replay=1 自动分声重播） */
+(function autoDemo() {
+    const params = new URLSearchParams(location.search);
+    const q = params.get('q');
+    if (!q) return;
+    const waitBooks = setInterval(() => {
+        if (LPTheater.books.length) {
+            clearInterval(waitBooks);
+            qInput.value = q;
+            askText();
+            if (params.get('replay') === '1') {
+                setTimeout(() => document.getElementById('replay-btn').click(), 5000);
+            }
+        }
+    }, 300);
+    setTimeout(() => clearInterval(waitBooks), 15000);
+})();
+
+/* ---------- 语音圆桌（真实豆包 LLM：多书轮流发言编排进会话提示词） ---------- */
+LPVoice.init({
+    ui: 'none', mode: 'realtime',
+    proxyUrl: (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/realtime?token=livingpage-demo',
+    speaker: 'zh_female_vv_jupiter_bigtts', speed: -20,
+    persona: LPTheater.roundTablePrompt('')
+});
+micBtn.addEventListener('click', () => {
+    if (!LPTheater.books.length) { statusEl.textContent = '请先至少入席一本书'; return; }
+    LPTheater.stopReplay();
+    LPVoice.toggle();
+});
+
+/* ★ T4b-1 圆桌直播字幕：AI 流式输出实时上屏，【书名】段高亮 */
+const liveBox = document.getElementById('live-box');
+const liveText = document.getElementById('live-text');
+let liveBuf = '';
+function liveRender() {
+    // 【书名】段高亮为金色，直观看到发言在书之间轮转
+    liveText.innerHTML = esc(liveBuf)
+        .replace(/【([^】]{1,30})】/g, '<span class="cur-book">【$1】</span>');
+    scrollBottom();
+}
+LPVoice.on('chatDelta', d => {
+    if (!d) return;
+    liveBuf += d;
+    liveBox.classList.add('visible');
+    liveRender();
+});
+
+/* ★ T4b-2 每轮圆桌后：轮换豆包真实音色主持下一轮 + 弹出分声重播 */
+const replayBtn = document.getElementById('replay-btn');
+function afterRound() {
+    replayBtn.style.display = 'block';
+    const next = LPTheater.rotateHostSpeaker();
+    LPVoiceSettings.data.speaker = next;
+    if (LPVoice.active) LPVoice.restart().catch(() => {});
+    statusEl.textContent = '本轮完成 · 下一轮主持音色已换（' + (next.includes('male') ? '男声' : '女声') + '）';
+}
+replayBtn.addEventListener('click', () => {
+    if (LPTheater.replaying) {
+        LPTheater.stopReplay();
+        replayBtn.classList.remove('playing'); replayBtn.textContent = '🔊 分声重播';
+        return;
+    }
+    replayBtn.classList.add('playing'); replayBtn.textContent = '⏹ 停止重播';
+    LPTheater.replayVoices(
+        b => {                                     // 每本书开口：卡片高亮（先清再加）
+            document.querySelectorAll('.book-card').forEach(c => c.classList.remove('speaking'));
+            const slot = slotByTitle[b.bookTitle];
+            if (slot && slot.el) slot.el.classList.add('speaking');
+            statusEl.textContent = '🔊 《' + b.bookTitle + '》正在重播（本地音色）';
+        },
+        () => {
+            document.querySelectorAll('.book-card').forEach(c => c.classList.remove('speaking'));
+            replayBtn.classList.remove('playing'); replayBtn.textContent = '🔊 分声重播';
+            statusEl.textContent = '分声重播结束';
+        }
+    ).then(ok => { if (!ok) { replayBtn.classList.remove('playing'); replayBtn.textContent = '🔊 分声重播'; statusEl.textContent = '暂无可重播的圆桌发言'; } });
+});
+
+const STATE_LABEL = { listening: '🎤 聆听中…提问后所有书依次发言', thinking: 'AI 圆桌思考中…', speaking: '播报中…（按书分段）', interrupt: '（被打断）聆听中…', disconnected: '语音连接断开（可用键盘提问）', stopped: '语音未开启' };
+LPVoice.on('state', s => {
+    if (statusEl) statusEl.textContent = STATE_LABEL[s] || s;
+    if (s === 'listening') { micBtn.classList.add('listening'); micBtn.textContent = '⏹'; }
+    if (s === 'stopped' || s === 'disconnected') { micBtn.classList.remove('listening'); micBtn.textContent = '🎤'; }
+});
+LPVoice.on('asrFinal', q => { if (q) addUserMsg(q); });
+LPVoice.on('chatDone', full => {
+    const q = LPVoice.lastUserQuestion || '';
+    liveBox.classList.remove('visible'); liveBuf = '';
+    if (full && q) {
+        LPTheater.settleLive(full, q);            // 解析【书名】分段 → 逐书气泡 + 冲突徽章
+        afterRound();                             // 轮换音色 + 弹出分声重播
+    }
+});
+LPVoice.on('error', m => { statusEl.textContent = '语音不可用：' + m + '（键盘提问仍可用）'; });
+
+/* ★ T4b-3 加书/移书后热更新会话人设（圆桌名单变化即时生效） */
+function refreshHostPersona() {
+    LPVoiceSettings.data.persona = LPTheater.roundTablePrompt('');
+    if (LPVoice.active) LPVoice.restart().catch(() => {});
+}
+</script>
+</body>
+</html>
